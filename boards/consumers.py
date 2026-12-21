@@ -229,6 +229,8 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         except ElementError as exc:
             await self._error(str(exc))
             return
+        if cleaned.get("locked"):
+            cleaned["lockedBy"] = self.user.username
         element = await self._create_element(cleaned)
         await self.channel_layer.group_send(
             self.group_name,
@@ -264,9 +266,9 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         if z is not None and (isinstance(z, bool) or not isinstance(z, (int, float))):
             await self._error("z must be a number.")
             return
-        element = await self._update_element(element_id, cleaned, z)
-        if element is None:
-            await self._error("That element no longer exists.")
+        element, error = await self._update_element(element_id, cleaned, z)
+        if error:
+            await self._error(error)
             return
         await self.channel_layer.group_send(
             self.group_name,
@@ -283,9 +285,9 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         if isinstance(element_id, bool) or not isinstance(element_id, int):
             await self._error("Element id is required.")
             return
-        deleted = await self._delete_element(element_id)
+        deleted, error = await self._delete_element(element_id)
         if not deleted:
-            await self._error("That element no longer exists.")
+            await self._error(error or "That element no longer exists.")
             return
         await self.channel_layer.group_send(
             self.group_name,
@@ -304,9 +306,9 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         if isinstance(element_id, bool) or not isinstance(element_id, int):
             await self._error("Element id is required.")
             return
-        element = await self._restore_element(element_id)
-        if element is None:
-            await self._error("That element cannot be restored.")
+        element, error = await self._restore_element(element_id)
+        if error:
+            await self._error(error)
             return
         await self.channel_layer.group_send(
             self.group_name,
@@ -371,11 +373,16 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         if self.role != Membership.Role.OWNER:
             await self._error("Only the board owner can clear the board.")
             return
-        await self._clear_board()
-        await self.channel_layer.group_send(self.group_name, {"type": "board.cleared"})
+        deleted_ids = await self._clear_board()
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.cleared", "deleted_ids": deleted_ids},
+        )
 
     async def board_cleared(self, event):
-        await self.send_json({"type": "board_cleared"})
+        await self.send_json(
+            {"type": "board_cleared", "deleted_ids": event.get("deleted_ids", [])}
+        )
 
     async def _handle_background(self, content):
         if not await self._require_draw("change the background"):
@@ -563,27 +570,86 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         Board.objects.filter(pk=self.board_id).update(updated_at=element.created_at)
         return element.to_payload()
 
+    @staticmethod
+    def _same_except_lock(first, second):
+        first = {k: v for k, v in first.items() if k not in ("locked", "lockedBy")}
+        second = {k: v for k, v in second.items() if k not in ("locked", "lockedBy")}
+        return first == second
+
     @database_sync_to_async
     def _update_element(self, element_id, cleaned, z):
         element = BoardElement.objects.filter(
             pk=element_id, board_id=self.board_id, is_deleted=False
         ).first()
         if element is None:
-            return None
+            return None, "That element no longer exists."
+
+        existing_locked = bool(element.data.get("locked"))
+        new_locked = bool(cleaned.get("locked"))
+        z_changed = z is not None and float(z) != element.z
+        if existing_locked:
+            if new_locked:
+                return None, "That element is locked. Unlock it before editing."
+            locked_by = element.data.get("lockedBy", "")
+            if self.role != Membership.Role.OWNER and locked_by != self.user.username:
+                return None, "Only the person who locked it or the board owner can unlock it."
+            if z_changed or not self._same_except_lock(element.data, cleaned):
+                return None, "Unlock the element first, then make other changes."
+            cleaned.pop("lockedBy", None)
+        elif new_locked:
+            if z_changed or not self._same_except_lock(element.data, cleaned):
+                return None, "Lock the element first, then make other changes."
+            cleaned["lockedBy"] = self.user.username
+        else:
+            cleaned.pop("lockedBy", None)
+
+        geometry_keys = ("x", "y", "width", "height", "angle", "points")
+        if any(element.data.get(key) != cleaned.get(key) for key in geometry_keys):
+            locked_arrows = BoardElement.objects.filter(
+                board_id=self.board_id, is_deleted=False, kind="arrow"
+            ).exclude(pk=element_id)
+            for arrow in locked_arrows:
+                if not arrow.data.get("locked"):
+                    continue
+                bindings = (
+                    arrow.data.get("startBinding") or {},
+                    arrow.data.get("endBinding") or {},
+                )
+                if any(binding.get("elementId") == element_id for binding in bindings):
+                    return None, "Unlock the arrow attached to this element first."
+
         element.kind = cleaned["type"]
         element.data = cleaned
         if z is not None:
             element.z = float(z)
         element.version += 1
         element.save(update_fields=["kind", "data", "z", "version", "updated_at"])
-        return element.to_payload()
+        return element.to_payload(), None
 
     @database_sync_to_async
     def _delete_element(self, element_id):
-        updated = BoardElement.objects.filter(
+        element = BoardElement.objects.filter(
             pk=element_id, board_id=self.board_id, is_deleted=False
-        ).update(is_deleted=True)
-        return bool(updated)
+        ).first()
+        if element is None:
+            return False, "That element no longer exists."
+        if element.data.get("locked"):
+            return False, "That element is locked. Unlock it before deleting."
+        locked_arrows = BoardElement.objects.filter(
+            board_id=self.board_id, is_deleted=False, kind="arrow"
+        ).exclude(pk=element_id)
+        for arrow in locked_arrows:
+            if not arrow.data.get("locked"):
+                continue
+            bindings = (
+                arrow.data.get("startBinding") or {},
+                arrow.data.get("endBinding") or {},
+            )
+            if any(binding.get("elementId") == element_id for binding in bindings):
+                return False, "Unlock the arrow attached to this element first."
+        element.is_deleted = True
+        element.save(update_fields=["is_deleted", "updated_at"])
+        return True, None
 
     @database_sync_to_async
     def _restore_element(self, element_id):
@@ -591,15 +657,28 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             pk=element_id, board_id=self.board_id, is_deleted=True
         ).first()
         if element is None:
-            return None
+            return None, "That element cannot be restored."
+        if element.data.get("locked"):
+            return None, "That element is locked and cannot be restored."
         element.is_deleted = False
         element.version += 1
         element.save(update_fields=["is_deleted", "version", "updated_at"])
-        return element.to_payload()
+        return element.to_payload(), None
 
     @database_sync_to_async
     def _clear_board(self):
-        BoardElement.objects.filter(board_id=self.board_id).update(is_deleted=True)
+        """Clear unlocked elements; locked elements stay on the board."""
+        deleted_ids = []
+        elements = BoardElement.objects.filter(
+            board_id=self.board_id, is_deleted=False
+        )
+        for element in elements:
+            if element.data.get("locked"):
+                continue
+            element.is_deleted = True
+            element.save(update_fields=["is_deleted", "updated_at"])
+            deleted_ids.append(element.pk)
+        return deleted_ids
 
     @database_sync_to_async
     def _set_background(self, background):

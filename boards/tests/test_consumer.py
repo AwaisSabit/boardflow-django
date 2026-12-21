@@ -194,6 +194,143 @@ class ConsumerTests(TransactionTestCase):
 
         asyncio.run(run())
 
+
+    def test_lock_unlock_rules_are_enforced_on_the_server(self):
+        element = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+
+        async def run():
+            editor_comm, _ = await self.connect(self.editor)
+            owner_comm, _ = await self.connect(self.owner)
+            await editor_comm.receive_json_from()  # presence
+
+            locked = dict(rect(), locked=True, lockedBy="spoofed")
+            await editor_comm.send_json_to(
+                {"type": "element_update", "id": element.pk, "element": locked}
+            )
+            for comm in (editor_comm, owner_comm):
+                message = await comm.receive_json_from()
+                self.assertTrue(message["element"]["locked"])
+                # Server stamps the locker; the client cannot spoof it.
+                self.assertEqual(message["element"]["lockedBy"], "ahmed")
+
+            # Locked: move and delete are refused.
+            await editor_comm.send_json_to(
+                {"type": "element_update", "id": element.pk,
+                 "element": dict(rect(50, 50), locked=True, lockedBy="ahmed")}
+            )
+            self.assertEqual((await editor_comm.receive_json_from())["type"], "error")
+            await editor_comm.send_json_to(
+                {"type": "element_delete", "id": element.pk}
+            )
+            self.assertEqual((await editor_comm.receive_json_from())["type"], "error")
+
+            # The locker can unlock, but only as an unlock-only change.
+            await editor_comm.send_json_to(
+                {"type": "element_update", "id": element.pk,
+                 "element": dict(rect(50, 50), locked=False)}
+            )
+            self.assertEqual((await editor_comm.receive_json_from())["type"], "error")
+            await editor_comm.send_json_to(
+                {"type": "element_update", "id": element.pk,
+                 "element": dict(rect(), locked=False)}
+            )
+            for comm in (editor_comm, owner_comm):
+                message = await comm.receive_json_from()
+                self.assertFalse(message["element"]["locked"])
+
+            await editor_comm.disconnect()
+            await owner_comm.disconnect()
+
+        asyncio.run(run())
+        element.refresh_from_db()
+        self.assertFalse(element.data["locked"])
+        self.assertFalse(element.is_deleted)
+
+    def test_only_locker_or_owner_can_unlock(self):
+        data = dict(rect(), locked=True, lockedBy="ahmed")
+        element = BoardElement.objects.create(
+            board=self.board, author=self.editor, kind="rectangle", data=data, z=1
+        )
+        other_editor = User.objects.create_user("fatima", password="demo12345")
+        Membership.objects.create(board=self.board, user=other_editor, role="editor")
+        self.cookie_for(other_editor)
+
+        async def run():
+            comm, _ = await self.connect(other_editor)
+            await comm.send_json_to(
+                {"type": "element_update", "id": element.pk,
+                 "element": dict(rect(), locked=False)}
+            )
+            self.assertEqual((await comm.receive_json_from())["type"], "error")
+            await comm.disconnect()
+
+            owner_comm, _ = await self.connect(self.owner)
+            await owner_comm.send_json_to(
+                {"type": "element_update", "id": element.pk,
+                 "element": dict(rect(), locked=False)}
+            )
+            message = await owner_comm.receive_json_from()
+            self.assertFalse(message["element"]["locked"])
+            await owner_comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_clear_board_preserves_locked_elements(self):
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+        locked = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle",
+            data=dict(rect(200, 0), locked=True, lockedBy="ali"), z=2,
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.owner)
+            await comm.send_json_to({"type": "clear"})
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "board_cleared")
+            self.assertNotIn(locked.pk, message["deleted_ids"])
+            self.assertEqual(len(message["deleted_ids"]), 1)
+            await comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(
+            [el.pk for el in self.board.visible_elements()], [locked.pk]
+        )
+
+    def test_locked_arrow_blocks_shape_move_and_delete(self):
+        shape = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="arrow", z=2,
+            data={
+                "type": "arrow", "x": 120, "y": 40, "width": 100, "height": 0,
+                "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                "strokeWidth": 2, "opacity": 1,
+                "points": [[0, 0], [100, 0]],
+                "startBinding": {"elementId": shape.pk, "fx": 0.5, "fy": 0},
+                "endBinding": None, "locked": True, "lockedBy": "ali",
+            },
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.owner)
+            await comm.send_json_to(
+                {"type": "element_update", "id": shape.pk, "element": rect(40, 0)}
+            )
+            self.assertEqual((await comm.receive_json_from())["type"], "error")
+            await comm.send_json_to({"type": "element_delete", "id": shape.pk})
+            self.assertEqual((await comm.receive_json_from())["type"], "error")
+            await comm.disconnect()
+
+        asyncio.run(run())
+        shape.refresh_from_db()
+        self.assertFalse(shape.is_deleted)
+        self.assertEqual(shape.data["x"], 0)
+
     def test_only_owner_can_clear(self):
         BoardElement.objects.create(
             board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1

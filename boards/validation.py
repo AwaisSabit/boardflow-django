@@ -83,6 +83,12 @@ def validate_element(data):
         raise ElementError("Stroke width is out of range.")
     if not 0 < cleaned["opacity"] <= 1:
         raise ElementError("Opacity must be between 0 and 1.")
+    cleaned["locked"] = bool(data.get("locked", False))
+    if cleaned["locked"]:
+        locked_by = data.get("lockedBy", "")
+        if not isinstance(locked_by, str) or len(locked_by) > 150:
+            raise ElementError("lockedBy must be a username.")
+        cleaned["lockedBy"] = locked_by
 
     if kind in ("line", "arrow", "freedraw"):
         points = data.get("points")

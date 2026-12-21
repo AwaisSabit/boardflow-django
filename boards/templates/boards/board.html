@@ -20,7 +20,7 @@
 </div>
 
 {% if not can_draw %}
-  <p class="message message-info">You are a viewer: watch, follow the presenter, and export - drawing tools are disabled. Editors and the owner can draw, use the laser and present.</p>
+  <p class="message message-info">You are a viewer: watch, follow the presenter, comment, and export - drawing tools are disabled. Editors and the owner can draw, use the laser and present.</p>
 {% endif %}
 
 <div id="presenter-bar" class="presenter-bar" hidden>
@@ -115,6 +115,7 @@
     <button type="button" class="btn btn-small" id="undo-btn" {% if not can_draw %}disabled{% endif %}>Undo</button>
     <button type="button" class="btn btn-small" id="redo-btn" {% if not can_draw %}disabled{% endif %}>Redo</button>
     <button type="button" class="btn btn-small" id="duplicate-btn" {% if not can_draw %}disabled{% endif %}>Duplicate</button>
+    <button type="button" class="btn btn-small" id="lock-btn" title="Lock or unlock selection (Ctrl+Shift+L)" {% if not can_draw %}disabled{% endif %}>Lock</button>
     <button type="button" class="btn btn-small" id="bring-forward" {% if not can_draw %}disabled{% endif %}>Bring forward</button>
     <button type="button" class="btn btn-small" id="send-backward" {% if not can_draw %}disabled{% endif %}>Send backward</button>
     {% if is_owner %}

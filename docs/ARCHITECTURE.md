@@ -113,3 +113,15 @@ to the new database ids, validates each payload with the live-edit
 rules, and stores the elements in z-order. Nothing in a template is
 special after creation: every shape, block, card and arrow can be
 moved, edited or deleted like hand-drawn content.
+
+
+## Element locking
+
+Lock state lives in the element payload (`locked`, `lockedBy`).
+The consumer is the authority: an update to a locked element is
+refused unless it is an unlock by the locker or board owner with
+no other changes; locking likewise must be a lock-only change, and
+the server stamps `lockedBy` from the authenticated user rather
+than trusting the client. Deletes and restores of locked elements
+are refused, board clear preserves them, and moving/deleting a
+shape is refused while a locked arrow is bound to it.

@@ -25,6 +25,11 @@ Built as part of a 30-day portfolio challenge, Nov–Dec 2026.
 - Selection: click, shift-click multi-select, marquee, drag to
   move, resize handles, rotate handle, duplicate, delete,
   bring forward / send backward, arrow-key nudge.
+- Element locking (Lock button or Ctrl+Shift+L): locked elements
+  show a red lock badge and cannot be moved, edited, restyled or
+  deleted - enforced on the server. Only the person who locked an
+  element, or the board owner, can unlock it. Clearing the board
+  leaves locked elements in place.
 - **Arrows bind to shapes:** draw an arrow endpoint onto a shape
   and it attaches - moving, resizing or **rotating** the shape
   keeps the arrow attached. Drag endpoints to rebind or unbind;
@@ -131,7 +136,7 @@ question and a Python code graph.
 
 ## Tests
 
-Django/Channels suite (77 tests): accounts, board pages, templates and
+Django/Channels suite (82 tests): accounts, board pages, templates and
 roles, consumer operations with versions, permissions on every
 operation, presence counting, laser broadcast without
 persistence, presenter start/camera/stop, table sync, block

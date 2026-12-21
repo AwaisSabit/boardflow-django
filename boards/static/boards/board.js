@@ -81,6 +81,16 @@
     return data;
   }
 
+  function isLocked(el) { return Boolean(el && el.locked); }
+  function canUnlock(el) {
+    return isLocked(el) && (config.isOwner || el.lockedBy === config.username);
+  }
+  function selectedElements() {
+    return Array.from(selection)
+      .map(function (id) { return elements.get(id); })
+      .filter(Boolean);
+  }
+
   // ---------- camera ----------
   function worldToScreen(p) {
     return { x: (p.x - camera.x) * camera.zoom, y: (p.y - camera.y) * camera.zoom };
@@ -644,6 +654,26 @@
     } else if (el.type === "codegraph") {
       drawCodeGraph(ctx, el);
     }
+    if (isLocked(el)) {
+      var badge = Math.max(16, 18 / camera.zoom);
+      var bx = el.x + el.width - badge - 3;
+      var by = el.y + 3;
+      ctx.save();
+      ctx.fillStyle = "#dc2626";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(1.5, 2 / camera.zoom);
+      ctx.beginPath();
+      ctx.arc(bx + badge / 2, by + badge / 2, badge / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(1.5, badge / 9);
+      ctx.strokeRect(bx + badge * 0.28, by + badge * 0.45, badge * 0.44, badge * 0.36);
+      ctx.beginPath();
+      ctx.arc(bx + badge / 2, by + badge * 0.45, badge * 0.2, Math.PI, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -749,6 +779,7 @@
       ctx.strokeRect(mx, my, mw, mh);
     }
     positionCursors();
+    updateLockButton();
   }
 
   function drawLasers(ctx) {
@@ -831,7 +862,7 @@
     var handles = handlePositions();
     if (!handles) return;
     ctx.save();
-    ctx.strokeStyle = "#2563eb";
+    ctx.strokeStyle = selectedElements().some(isLocked) ? "#dc2626" : "#2563eb";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     handles.corners.forEach(function (p, i) {
@@ -891,6 +922,20 @@
 
   function applyPatch(patch, direction) {
     var target = direction === "undo" ? patch.before : patch.after;
+    var current = elements.get(patch.id);
+    if (isLocked(current)) {
+      var currentData = elementData(current);
+      var targetData = target ? clone(target) : null;
+      if (targetData) delete targetData.lockedBy;
+      currentData.locked = false;
+      delete currentData.lockedBy;
+      var unlockOnly = target && !target.locked &&
+        JSON.stringify(currentData) === JSON.stringify(targetData);
+      if (!unlockOnly || !canUnlock(current)) {
+        setStatus("A locked element was left unchanged.", "status-down");
+        return;
+      }
+    }
     if (target === null) {
       send({ type: "element_delete", id: patch.id });
       elements.delete(patch.id);
@@ -948,8 +993,9 @@
   }
 
   var updateTimers = {};
-  function sendUpdate(el, immediate) {
+  function sendUpdate(el, immediate, allowLocked) {
     if (el.id < 0) return; // not saved yet
+    if (isLocked(el) && !allowLocked) return;
     var fire = function () {
       send({ type: "element_update", id: el.id, element: elementData(el), z: el.z });
     };
@@ -968,7 +1014,7 @@
     var patches = [];
     ids.forEach(function (id) {
       var el = elements.get(id);
-      if (!el || id < 0) return;
+      if (!el || id < 0 || isLocked(el)) return;
       patches.push({ id: id, before: elementData(el), after: null });
       elements.delete(id);
       selection.delete(id);
@@ -987,7 +1033,7 @@
   function refreshBoundArrows(sendChanges) {
     var byId = elementsById();
     elements.forEach(function (el) {
-      if (el.type !== "arrow") return;
+      if (el.type !== "arrow" || isLocked(el)) return;
       if (G.updateArrowBindings(el, byId) && sendChanges) {
         sendUpdate(el, false);
       }
@@ -1071,11 +1117,19 @@
         renderFrames();
         render();
       } else if (message.type === "board_cleared") {
-        var before = sortedElements().map(function (el) {
-          return { id: el.id, before: elementData(el), after: null };
+        var deletedIds = message.deleted_ids || [];
+        var before = sortedElements()
+          .filter(function (el) { return deletedIds.indexOf(el.id) !== -1; })
+          .map(function (el) {
+            return { id: el.id, before: elementData(el), after: null };
+          });
+        deletedIds.forEach(function (id) {
+          elements.delete(id);
+          selection.delete(id);
         });
-        elements.clear();
-        selection.clear();
+        if (sortedElements().some(isLocked)) {
+          setStatus("Board cleared. Locked elements stayed.", "status-live");
+        }
         if (config.isOwner) recordHistory(before);
         renderFrames();
         render();
@@ -1476,7 +1530,7 @@
 
   function eraseAt(world) {
     var el = topElementAt(world, 8 / camera.zoom);
-    if (el && el.id > 0 && gesture.erased.indexOf(el.id) === -1) {
+    if (el && el.id > 0 && !isLocked(el) && gesture.erased.indexOf(el.id) === -1) {
       gesture.erased.push(el.id);
       el._erasing = true;
       render();
@@ -1485,7 +1539,7 @@
 
   function startSelectionGesture(event, screen, world) {
     var handles = handlePositions();
-    if (handles && config.canDraw) {
+    if (handles && config.canDraw && !selectedElements().some(isLocked)) {
       if (Math.hypot(screen.x - handles.rotate.x, screen.y - handles.rotate.y) <= 12) {
         gesture = {
           kind: "rotate",
@@ -1536,6 +1590,12 @@
         return;
       }
       if (!selection.has(hit.id)) selection = new Set([hit.id]);
+      if (selectedElements().some(isLocked)) {
+        gesture = { kind: "locked-select" };
+        onSelectionChanged();
+        render();
+        return;
+      }
       // Practice question: a plain click reveals/hides the answer.
       if (hit.type === "block" && hit.blockKind === "question" && config.canDraw) {
         gesture = { kind: "maybe-reveal", elementId: hit.id, startScreen: screen };
@@ -1971,6 +2031,11 @@
     var hit = topElementAt(world, 6 / camera.zoom);
     if (!hit || !config.canDraw) return;
     selection = new Set([hit.id]);
+    if (isLocked(hit)) {
+      setStatus("That element is locked. Unlock it before editing.", "status-down");
+      render();
+      return;
+    }
     if (hit.type === "text") editTextElement(hit);
     else if (hit.type === "table") openTableEditor(hit);
     else if (hit.type === "codegraph") openCodePanel(hit);
@@ -2278,7 +2343,7 @@
 
   function changeTableSize(dRows, dCols) {
     var el = selectedTable();
-    if (!el || !config.canDraw) return;
+    if (!el || !config.canDraw || isLocked(el)) return;
     var before = elementData(el);
     el.rows = Math.max(1, Math.min(60, el.rows + dRows));
     el.cols = Math.max(1, Math.min(26, el.cols + dCols));
@@ -2359,7 +2424,7 @@
     var editor = document.getElementById("code-editor");
     var stdoutEl = document.getElementById("code-stdout");
     var errorEl = document.getElementById("code-error");
-    if (!el) return;
+    if (!el || isLocked(el)) return;
     var runBtn = document.getElementById("run-code");
     runBtn.disabled = true;
     runBtn.textContent = "Running...";
@@ -2646,7 +2711,7 @@
     var patches = snapshotSelection();
     selection.forEach(function (id) {
       var el = elements.get(id);
-      if (!el) return;
+      if (!el || isLocked(el)) return;
       Object.assign(el, changes);
       sendUpdate(el, true);
     });
@@ -2705,6 +2770,7 @@
   document.getElementById("undo-btn").addEventListener("click", undo);
   document.getElementById("redo-btn").addEventListener("click", redo);
   document.getElementById("duplicate-btn").addEventListener("click", duplicateSelection);
+  document.getElementById("lock-btn").addEventListener("click", toggleLockSelection);
   document.getElementById("bring-forward").addEventListener("click", function () {
     changeZOrder(1);
   });
@@ -2821,6 +2887,46 @@
     editingCodeId = null;
   });
 
+  function updateLockButton() {
+    var button = document.getElementById("lock-btn");
+    if (!button) return;
+    var chosen = selectedElements();
+    var allLocked = chosen.length && chosen.every(isLocked);
+    button.textContent = allLocked ? "Unlock" : "Lock";
+    button.disabled = !config.canDraw || !chosen.length ||
+      (allLocked && !chosen.every(canUnlock));
+    button.title = allLocked
+      ? "Unlock selection (Ctrl+Shift+L). Only the locker or board owner can unlock."
+      : "Lock selection (Ctrl+Shift+L)";
+  }
+
+  function toggleLockSelection() {
+    if (!config.canDraw || !selection.size) return;
+    var chosen = selectedElements().filter(function (el) { return el.id > 0; });
+    if (!chosen.length) return;
+    var allLocked = chosen.every(isLocked);
+    if (allLocked && !chosen.every(canUnlock)) {
+      setStatus("Only the person who locked it or the board owner can unlock it.", "status-down");
+      return;
+    }
+    var patches = snapshotSelection();
+    chosen.forEach(function (el) {
+      if (allLocked) {
+        el.locked = false;
+        delete el.lockedBy;
+      } else if (!isLocked(el)) {
+        el.locked = true;
+        el.lockedBy = config.username;
+      } else {
+        return;
+      }
+      sendUpdate(el, true, true);
+    });
+    finishHistory(patches);
+    updateLockButton();
+    render();
+  }
+
   function duplicateSelection() {
     if (!config.canDraw || !selection.size) return;
     var idMap = {};
@@ -2829,6 +2935,8 @@
       var el = elements.get(id);
       if (!el) return;
       var data = elementData(el);
+      data.locked = false;
+      delete data.lockedBy;
       data.x += 30;
       data.y += 30;
       var copy = createElement(data);
@@ -2855,7 +2963,7 @@
     if (!config.canDraw || selection.size !== 1) return;
     var id = Array.from(selection)[0];
     var el = elements.get(id);
-    if (!el) return;
+    if (!el || isLocked(el)) return;
     var ordered = sortedElements();
     var index = ordered.findIndex(function (item) { return item.id === id; });
     var neighbour = ordered[index + direction];
@@ -2928,6 +3036,9 @@
       event.preventDefault(); redo(); return;
     }
     if (mod && key === "d") { event.preventDefault(); duplicateSelection(); return; }
+    if (mod && event.shiftKey && key === "l") {
+      event.preventDefault(); toggleLockSelection(); return;
+    }
     if (mod && key === "a") {
       event.preventDefault();
       selection = new Set(sortedElements().map(function (el) { return el.id; }));
@@ -2996,7 +3107,7 @@
       var patches = snapshotSelection();
       selection.forEach(function (id) {
         var el = elements.get(id);
-        if (!el) return;
+        if (!el || isLocked(el)) return;
         el.x += dx;
         el.y += dy;
         sendUpdate(el, true);

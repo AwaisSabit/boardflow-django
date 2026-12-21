@@ -98,3 +98,11 @@ class ValidationTests(SimpleTestCase):
     def test_text_length_capped(self):
         with self.assertRaises(ElementError):
             validate_element(base("text", text="x" * 2000, fontSize=28))
+
+    def test_lock_fields_validated(self):
+        cleaned = validate_element(base("rectangle", locked=True, lockedBy="ali"))
+        self.assertTrue(cleaned["locked"])
+        self.assertEqual(cleaned["lockedBy"], "ali")
+        self.assertFalse(validate_element(base("rectangle"))["locked"])
+        with self.assertRaises(ElementError):
+            validate_element(base("rectangle", locked=True, lockedBy="x" * 151))

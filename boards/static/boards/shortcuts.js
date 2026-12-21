@@ -69,6 +69,7 @@
         { keys: "Ctrl++ / Ctrl+-", action: "zoom-in-out", label: "Zoom in / out" },
         { keys: "Ctrl+0", action: "zoom-reset", label: "Zoom to 100%" },
         { keys: "Shift+1", action: "zoom-fit", label: "Fit board content to screen" },
+        { keys: "Shift+2", action: "zoom-selection", label: "Zoom to selection" },
       ],
     },
     {
@@ -90,7 +91,7 @@
     "delete", "undo", "redo", "duplicate", "lock-toggle", "copy", "cut", "paste", "select-all",
     "nudge", "nudge-big", "escape", "edit-text",
     "space-pan", "wheel-pan", "wheel-zoom", "zoom-in-out",
-    "zoom-reset", "zoom-fit",
+    "zoom-reset", "zoom-fit", "zoom-selection",
     "present-toggle", "frame-step", "help",
   ];
 

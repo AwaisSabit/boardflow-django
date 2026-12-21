@@ -13,8 +13,10 @@ Built as part of a 30-day portfolio challenge, Nov–Dec 2026.
 **Canvas and camera**
 - Infinite whiteboard: pan (hand tool, space+drag, middle mouse,
   scroll, touch), zoom to cursor (Ctrl+wheel, pinch, buttons,
-  percentage, reset, fit-to-content), adaptive grid (toggleable),
-  board background colour.
+  percentage, reset, fit-to-content, zoom-to-selection
+  Shift+2), adaptive grid (toggleable), board background colour.
+  A minimap shows all board content and your current viewport;
+  click or drag on it to jump around a large board.
 - Dark mode, responsive layout, touch drawing.
 
 **Elements and tools** (Excalidraw shortcuts: V H R D O A L P T E K)
@@ -142,7 +144,7 @@ operation, presence counting, laser broadcast without
 persistence, presenter start/camera/stop, table sync, block
 reveal, code runner safety, seed idempotence.
 
-JavaScript modules are tested under node (41 tests): geometry
+JavaScript modules are tested under node (43 tests): geometry
 (rotation, hit-testing, arrow binding through move/rotate/resize),
 the formula engine (references, ranges, functions, recalculation,
 errors), and shortcut completeness (help panel vs handlers).

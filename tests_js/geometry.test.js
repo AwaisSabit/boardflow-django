@@ -211,6 +211,35 @@ test("hitTest selects image and rich elements by their box", () => {
   });
 });
 
+test("minimap transform fits content and viewport and round-trips", () => {
+  const content = { x: -500, y: -200, width: 1000, height: 600 };
+  const viewport = { x: 800, y: 300, width: 800, height: 500 };
+  const transform = G.minimapTransform(content, viewport, 288, 180, 10);
+  // Union bounds include the viewport sticking out to the right.
+  assert.strictEqual(transform.bounds.x, -500);
+  assert.strictEqual(transform.bounds.width, 2100);
+  const corners = [
+    { x: -500, y: -200 }, { x: 1600, y: 800 },
+    { x: 0, y: 0 }, { x: 800, y: 300 },
+  ];
+  corners.forEach((point) => {
+    const mapped = G.worldToMinimap(transform, point);
+    assert.ok(mapped.x >= 0 && mapped.x <= 288, "x inside minimap");
+    assert.ok(mapped.y >= 0 && mapped.y <= 180, "y inside minimap");
+    const back = G.minimapToWorld(transform, mapped);
+    near(back.x, point.x, 0.001);
+    near(back.y, point.y, 0.001);
+  });
+});
+
+test("minimap transform handles an empty board", () => {
+  const viewport = { x: -200, y: -150, width: 1000, height: 700 };
+  const transform = G.minimapTransform(null, viewport, 288, 180, 10);
+  const centre = G.worldToMinimap(transform, { x: 300, y: 200 });
+  near(centre.x, 144, 1);
+  near(centre.y, 90, 1);
+});
+
 console.log("\n" + passed + " geometry tests passed.");
 if (process.exitCode) {
   console.error("Some geometry tests FAILED.");

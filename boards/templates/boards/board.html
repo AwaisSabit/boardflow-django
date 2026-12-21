@@ -131,6 +131,7 @@
     <button type="button" class="btn btn-small" id="zoom-level">100%</button>
     <button type="button" class="btn btn-small" id="zoom-in">+</button>
     <button type="button" class="btn btn-small" id="zoom-fit">Fit</button>
+    <button type="button" class="btn btn-small" id="zoom-selection" title="Zoom to selection (Shift+2)">Zoom to selection</button>
     <label class="check-label"><input type="checkbox" id="grid-toggle" checked> Grid</label>
     <label class="check-label"><input type="checkbox" id="sketchy-toggle"> Sketchy</label>
     <label for="bg-picker">Board</label>
@@ -157,6 +158,11 @@
     <div id="editor-layer"></div>
   </div>
   <aside class="side-panel">
+    <section class="card panel-card">
+      <h2>Minimap</h2>
+      <canvas id="minimap" width="288" height="180" title="Click or drag to jump around the board"></canvas>
+      <p class="muted hint">The blue rectangle is your current view. Click or drag on the minimap to jump.</p>
+    </section>
     <section class="card panel-card">
       <h2>Frames (pages)</h2>
       <ol id="frames-list" class="frames-list"></ol>

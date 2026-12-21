@@ -147,3 +147,13 @@ every create is confirmed. Copies start unlocked. Duplicating a
 whole board is a server-side copy of its visible elements and
 background into a new board owned by the copier, with the same
 reference remapping; members are not copied.
+
+
+## Minimap
+
+The minimap maps the union of content bounds and the current
+viewport into a small canvas, preserving aspect ratio. The mapping
+(`minimapTransform`, `worldToMinimap`, `minimapToWorld`) lives in
+`geometry.js` with node tests, including the empty-board case.
+Clicking or dragging on the minimap recentres the camera; the blue
+rectangle always shows the live viewport.

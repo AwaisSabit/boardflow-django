@@ -140,6 +140,16 @@
     if (bounds) fitBounds(bounds);
     else { camera = { x: -200, y: -150, zoom: 1 }; updateZoomLabel(); render(); }
   }
+  function zoomToSelection() {
+    var bounds = selectionBounds();
+    if (!bounds) {
+      setStatus("Select something first, then zoom to it.", "status-down");
+      return;
+    }
+    breakFollow();
+    fitBounds(bounds, 80);
+  }
+
   var cameraSendAt = 0;
   function onCameraChanged() {
     if (presenting && Date.now() - cameraSendAt > 50) {
@@ -809,6 +819,64 @@
     }
     positionCursors();
     updateLockButton();
+    drawMinimap();
+  }
+
+  var minimapTransform = null;
+  function drawMinimap() {
+    var minimap = document.getElementById("minimap");
+    if (!minimap) return;
+    var ctx = minimap.getContext("2d");
+    var viewport = {
+      x: camera.x, y: camera.y,
+      width: wrap.clientWidth / camera.zoom,
+      height: wrap.clientHeight / camera.zoom,
+    };
+    var content = G.sceneBounds(sortedElements());
+    minimapTransform = G.minimapTransform(
+      content, viewport, minimap.width, minimap.height, 10
+    );
+    ctx.clearRect(0, 0, minimap.width, minimap.height);
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, minimap.width, minimap.height);
+    sortedElements().forEach(function (el) {
+      var b = G.bounds(el);
+      var topLeft = G.worldToMinimap(minimapTransform, b);
+      var w = Math.max(2, b.width * minimapTransform.scale);
+      var h = Math.max(2, b.height * minimapTransform.scale);
+      ctx.fillStyle = el.type === "frame"
+        ? "rgba(100,116,139,0.18)"
+        : (el.fill && el.fill !== "transparent" ? el.fill : el.stroke);
+      ctx.strokeStyle = el.stroke;
+      ctx.globalAlpha = el.opacity == null ? 1 : Math.max(0.35, el.opacity);
+      ctx.fillRect(topLeft.x, topLeft.y, w, h);
+      ctx.strokeRect(topLeft.x, topLeft.y, w, h);
+      ctx.globalAlpha = 1;
+    });
+    var viewTopLeft = G.worldToMinimap(minimapTransform, viewport);
+    ctx.strokeStyle = "#2563eb";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(
+      viewTopLeft.x, viewTopLeft.y,
+      viewport.width * minimapTransform.scale,
+      viewport.height * minimapTransform.scale
+    );
+  }
+
+  function jumpFromMinimap(event) {
+    var minimap = document.getElementById("minimap");
+    if (!minimap || !minimapTransform) return;
+    var rect = minimap.getBoundingClientRect();
+    var point = {
+      x: (event.clientX - rect.left) * minimap.width / rect.width,
+      y: (event.clientY - rect.top) * minimap.height / rect.height,
+    };
+    var world = G.minimapToWorld(minimapTransform, point);
+    breakFollow();
+    camera.x = world.x - wrap.clientWidth / camera.zoom / 2;
+    camera.y = world.y - wrap.clientHeight / camera.zoom / 2;
+    onCameraChanged();
+    render();
   }
 
   function drawLasers(ctx) {
@@ -2883,6 +2951,21 @@
     setZoom(1, { x: wrap.clientWidth / 2, y: wrap.clientHeight / 2 });
   });
   document.getElementById("zoom-fit").addEventListener("click", fitContent);
+  document.getElementById("zoom-selection").addEventListener("click", zoomToSelection);
+  (function () {
+    var minimap = document.getElementById("minimap");
+    var dragging = false;
+    minimap.addEventListener("pointerdown", function (event) {
+      dragging = true;
+      minimap.setPointerCapture(event.pointerId);
+      jumpFromMinimap(event);
+    });
+    minimap.addEventListener("pointermove", function (event) {
+      if (dragging) jumpFromMinimap(event);
+    });
+    minimap.addEventListener("pointerup", function () { dragging = false; });
+    minimap.addEventListener("pointercancel", function () { dragging = false; });
+  })();
   document.getElementById("export-png").addEventListener("click", exportPng);
   document.getElementById("export-svg").addEventListener("click", exportSvg);
   document.getElementById("export-json").addEventListener("click", exportJson);
@@ -3294,6 +3377,9 @@
       return;
     }
     if (event.shiftKey && event.key === "!") { fitContent(); return; }
+    if (event.shiftKey && (event.key === "@" || event.key === "2")) {
+      zoomToSelection(); return;
+    }
     if (event.key === "PageDown") {
       event.preventDefault();
       if (presenting) goToFrame(frameIndex + 1);

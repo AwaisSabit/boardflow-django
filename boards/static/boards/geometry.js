@@ -277,6 +277,47 @@
     ];
   }
 
+  /*
+   * Minimap mapping: fit the union of board content and the current
+   * viewport into a small rectangle, preserving aspect ratio.
+   */
+  function minimapTransform(contentBounds, viewport, width, height, padding) {
+    padding = padding == null ? 10 : padding;
+    var bounds = contentBounds || viewport;
+    var x = Math.min(bounds.x, viewport.x);
+    var y = Math.min(bounds.y, viewport.y);
+    var right = Math.max(bounds.x + bounds.width, viewport.x + viewport.width);
+    var bottom = Math.max(bounds.y + bounds.height, viewport.y + viewport.height);
+    var worldWidth = Math.max(right - x, 1);
+    var worldHeight = Math.max(bottom - y, 1);
+    var scale = Math.min(
+      (width - padding * 2) / worldWidth,
+      (height - padding * 2) / worldHeight
+    );
+    return {
+      bounds: { x: x, y: y, width: worldWidth, height: worldHeight },
+      scale: scale,
+      offsetX: (width - worldWidth * scale) / 2,
+      offsetY: (height - worldHeight * scale) / 2,
+      width: width,
+      height: height,
+    };
+  }
+
+  function worldToMinimap(transform, point) {
+    return {
+      x: transform.offsetX + (point.x - transform.bounds.x) * transform.scale,
+      y: transform.offsetY + (point.y - transform.bounds.y) * transform.scale,
+    };
+  }
+
+  function minimapToWorld(transform, point) {
+    return {
+      x: transform.bounds.x + (point.x - transform.offsetX) / transform.scale,
+      y: transform.bounds.y + (point.y - transform.offsetY) / transform.scale,
+    };
+  }
+
   return {
     centre: centre,
     rotatePoint: rotatePoint,
@@ -294,5 +335,8 @@
     normalizePoints: normalizePoints,
     updateArrowBindings: updateArrowBindings,
     arrowHead: arrowHead,
+    minimapTransform: minimapTransform,
+    worldToMinimap: worldToMinimap,
+    minimapToWorld: minimapToWorld,
   };
 });

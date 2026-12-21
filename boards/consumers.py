@@ -188,6 +188,7 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             "element_create": self._handle_element_create,
             "element_update": self._handle_element_update,
             "element_delete": self._handle_element_delete,
+            "element_restore": self._handle_element_restore,
             "stroke_chunk": self._handle_stroke_chunk,
             "clear": self._handle_clear,
             "background": self._handle_background,
@@ -294,6 +295,22 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
     async def board_element_deleted(self, event):
         await self.send_json(
             {"type": "element_deleted", "element_id": event["element_id"]}
+        )
+
+    async def _handle_element_restore(self, content):
+        if not await self._require_draw("restore elements"):
+            return
+        element_id = content.get("id")
+        if isinstance(element_id, bool) or not isinstance(element_id, int):
+            await self._error("Element id is required.")
+            return
+        element = await self._restore_element(element_id)
+        if element is None:
+            await self._error("That element cannot be restored.")
+            return
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.element_created", "element": element, "client_id": ""},
         )
 
     async def _handle_stroke_chunk(self, content):
@@ -567,6 +584,18 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             pk=element_id, board_id=self.board_id, is_deleted=False
         ).update(is_deleted=True)
         return bool(updated)
+
+    @database_sync_to_async
+    def _restore_element(self, element_id):
+        element = BoardElement.objects.filter(
+            pk=element_id, board_id=self.board_id, is_deleted=True
+        ).first()
+        if element is None:
+            return None
+        element.is_deleted = False
+        element.version += 1
+        element.save(update_fields=["is_deleted", "version", "updated_at"])
+        return element.to_payload()
 
     @database_sync_to_async
     def _clear_board(self):

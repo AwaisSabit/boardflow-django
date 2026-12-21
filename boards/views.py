@@ -9,6 +9,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from .code_runner import run_code
 from .forms import BoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
 from .models import Board, Membership
 
@@ -246,3 +247,30 @@ def leave_board(request, board_id):
     membership.delete()
     messages.success(request, f"You left '{board.title}'.")
     return redirect("home")
+
+
+@login_required
+@require_POST
+def run_board_code(request, board_id):
+    """Run Python chart code for a code-graph element.
+
+    Editors and the owner may run code; viewers may not. The result
+    (PNG data URL, stdout, error) is returned as JSON; the client
+    then saves it into the element over the board socket so every
+    collaborator sees the updated chart.
+    """
+    board, _ = _member_board_or_404(request, board_id)
+    if not board.can_draw(request.user):
+        return JsonResponse(
+            {"error": "Viewers cannot run code on this board."}, status=403
+        )
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Send JSON with a code field."}, status=400)
+    result = run_code(
+        payload.get("code", ""),
+        width_px=payload.get("width", 720),
+        height_px=payload.get("height", 480),
+    )
+    return JsonResponse(result)

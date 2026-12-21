@@ -25,4 +25,5 @@ urlpatterns = [
         name="remove_member",
     ),
     path("boards/<int:board_id>/leave/", views.leave_board, name="leave_board"),
+    path("boards/<int:board_id>/run-code/", views.run_board_code, name="run_board_code"),
 ]

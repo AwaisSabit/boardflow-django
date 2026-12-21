@@ -33,6 +33,12 @@ ELEMENT_TYPES = (
     "arrow",
     "freedraw",
     "text",
+    "codegraph",
+    "table",
+    "chart",
+    "frame",
+    "block",
+    "stamp",
 )
 
 

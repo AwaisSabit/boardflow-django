@@ -105,6 +105,13 @@ def validate_element(data):
             cleaned["widths"] = [
                 _number(w, "point width", limit=MAX_STROKE_WIDTH) for w in widths
             ]
+        if data.get("spray"):
+            cleaned["spray"] = True
+        colours = data.get("colours")
+        if colours is not None:
+            if not isinstance(colours, list) or len(colours) != len(cleaned_points):
+                raise ElementError("Colours must match the points.")
+            cleaned["colours"] = [_colour(c, "point colour") for c in colours]
         if kind == "arrow":
             cleaned["startBinding"] = _binding(data.get("startBinding"), "startBinding")
             cleaned["endBinding"] = _binding(data.get("endBinding"), "endBinding")
@@ -121,6 +128,99 @@ def validate_element(data):
         cleaned["text"] = text
         cleaned["fontSize"] = font_size
 
+    return _validate_extra(kind, data, cleaned)
+
+
+STAMPS = {"star", "heart", "smiley", "check", "cross", "thumbsup", "lightbulb", "question"}
+BLOCK_KINDS = {"heading", "paragraph", "example", "question"}
+CHART_TYPES = {"bar", "line", "pie"}
+MAX_CODE_LENGTH = 20_000
+MAX_IMAGE_DATA_URL = 3_500_000
+MAX_TABLE_ROWS, MAX_TABLE_COLS = 60, 26
+MAX_CELL_LENGTH = 500
+
+
+def _validate_extra(kind, data, cleaned):
+    """Validate the richer element types (code, table, chart, ...)."""
+    if kind == "codegraph":
+        code = data.get("code", "")
+        if not isinstance(code, str) or len(code) > MAX_CODE_LENGTH:
+            raise ElementError("Code is too long.")
+        image = data.get("image", "")
+        if image:
+            if (
+                not isinstance(image, str)
+                or not image.startswith("data:image/png;base64,")
+                or len(image) > MAX_IMAGE_DATA_URL
+            ):
+                raise ElementError("Chart image must be a PNG data URL within size limits.")
+        cleaned["code"] = code
+        cleaned["image"] = image
+    elif kind == "table":
+        rows = data.get("rows")
+        cols = data.get("cols")
+        if (
+            isinstance(rows, bool) or not isinstance(rows, int)
+            or isinstance(cols, bool) or not isinstance(cols, int)
+            or not 1 <= rows <= MAX_TABLE_ROWS
+            or not 1 <= cols <= MAX_TABLE_COLS
+        ):
+            raise ElementError("Table size is out of range.")
+        cells = data.get("cells", {})
+        if not isinstance(cells, dict) or len(cells) > MAX_TABLE_ROWS * MAX_TABLE_COLS:
+            raise ElementError("Table cells must be an object.")
+        cleaned_cells = {}
+        for ref, value in cells.items():
+            if not isinstance(ref, str) or len(ref) > 6:
+                raise ElementError("Bad cell reference.")
+            if not isinstance(value, str) or len(value) > MAX_CELL_LENGTH:
+                raise ElementError("Cell value is too long.")
+            if value != "":
+                cleaned_cells[ref.upper()] = value
+        col_widths = data.get("colWidths")
+        if col_widths is not None:
+            if not isinstance(col_widths, list) or len(col_widths) != cols:
+                raise ElementError("Column widths must match the columns.")
+            cleaned["colWidths"] = [
+                _number(w, "column width", limit=1000) for w in col_widths
+            ]
+        cleaned["rows"] = rows
+        cleaned["cols"] = cols
+        cleaned["cells"] = cleaned_cells
+        cleaned["headerRow"] = bool(data.get("headerRow", True))
+    elif kind == "chart":
+        table_id = data.get("tableId")
+        if isinstance(table_id, bool) or not isinstance(table_id, int) or table_id <= 0:
+            raise ElementError("Chart needs a table id.")
+        chart_type = data.get("chartType", "bar")
+        if chart_type not in CHART_TYPES:
+            raise ElementError("Chart type must be bar, line or pie.")
+        cleaned["tableId"] = table_id
+        cleaned["chartType"] = chart_type
+        cleaned["title"] = str(data.get("title", ""))[:120]
+    elif kind == "frame":
+        cleaned["title"] = str(data.get("title", "Page"))[:120] or "Page"
+    elif kind == "block":
+        block_kind = data.get("blockKind", "paragraph")
+        if block_kind not in BLOCK_KINDS:
+            raise ElementError("Unknown block kind.")
+        text = data.get("text", "")
+        answer = data.get("answer", "")
+        if not isinstance(text, str) or len(text) > 4000:
+            raise ElementError("Block text is too long.")
+        if not isinstance(answer, str) or len(answer) > 2000:
+            raise ElementError("Block answer is too long.")
+        cleaned["blockKind"] = block_kind
+        cleaned["text"] = text
+        cleaned["answer"] = answer
+        cleaned["revealed"] = bool(data.get("revealed", False))
+        font_size = _number(data.get("fontSize", 28), "fontSize", limit=MAX_FONT_SIZE)
+        cleaned["fontSize"] = font_size
+    elif kind == "stamp":
+        stamp = data.get("stamp")
+        if stamp not in STAMPS:
+            raise ElementError("Unknown stamp.")
+        cleaned["stamp"] = stamp
     return cleaned
 
 

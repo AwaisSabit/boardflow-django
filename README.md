@@ -136,7 +136,7 @@ question and a Python code graph.
 
 ## Tests
 
-Django/Channels suite (85 tests): accounts, board pages, templates and
+Django/Channels suite (89 tests): accounts, board pages, templates and
 roles, consumer operations with versions, permissions on every
 operation, presence counting, laser broadcast without
 persistence, presenter start/camera/stop, table sync, block

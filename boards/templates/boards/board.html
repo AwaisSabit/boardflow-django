@@ -117,6 +117,8 @@
     <button type="button" class="btn btn-small" id="undo-btn" {% if not can_draw %}disabled{% endif %}>Undo</button>
     <button type="button" class="btn btn-small" id="redo-btn" {% if not can_draw %}disabled{% endif %}>Redo</button>
     <button type="button" class="btn btn-small" id="duplicate-btn" {% if not can_draw %}disabled{% endif %}>Duplicate</button>
+    <button type="button" class="btn btn-small" id="copy-btn" title="Copy selection (Ctrl+C)" {% if not can_draw %}disabled{% endif %}>Copy</button>
+    <button type="button" class="btn btn-small" id="paste-btn" title="Paste copied elements (Ctrl+V)" {% if not can_draw %}disabled{% endif %}>Paste</button>
     <button type="button" class="btn btn-small" id="lock-btn" title="Lock or unlock selection (Ctrl+Shift+L)" {% if not can_draw %}disabled{% endif %}>Lock</button>
     <button type="button" class="btn btn-small" id="bring-forward" {% if not can_draw %}disabled{% endif %}>Bring forward</button>
     <button type="button" class="btn btn-small" id="send-backward" {% if not can_draw %}disabled{% endif %}>Send backward</button>

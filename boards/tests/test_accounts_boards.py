@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from boards.models import Board, Membership
+from boards.models import Board, BoardElement, Membership
 
 User = get_user_model()
 
@@ -165,3 +165,95 @@ class BoardPageTests(TestCase):
         response = self.client.get(reverse("home"))
         self.assertContains(response, "Lesson")
         self.assertContains(response, "Viewer")
+
+
+class DuplicateAndSearchTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user("ali", password="demo12345")
+        self.viewer = User.objects.create_user("ayesha", password="demo12345")
+        self.outsider = User.objects.create_user("outsider", password="demo12345")
+        self.board = Board.objects.create(
+            title="Maths lesson", owner=self.owner, background="#fef3c7"
+        )
+        Membership.objects.create(board=self.board, user=self.owner, role="owner")
+        Membership.objects.create(board=self.board, user=self.viewer, role="viewer")
+        shape = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", z=1,
+            data={"type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 60,
+                  "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                  "strokeWidth": 2, "opacity": 1},
+        )
+        table = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="table", z=2,
+            data={"type": "table", "x": 200, "y": 0, "width": 300, "height": 150,
+                  "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                  "strokeWidth": 2, "opacity": 1, "rows": 2, "cols": 2,
+                  "headerRow": True, "cells": {"A1": "Item", "B2": "5"}},
+        )
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="arrow", z=3,
+            data={"type": "arrow", "x": 100, "y": 30, "width": 100, "height": 0,
+                  "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                  "strokeWidth": 2, "opacity": 1, "points": [[0, 0], [100, 0]],
+                  "startBinding": {"elementId": shape.pk, "fx": 0.5, "fy": 0},
+                  "endBinding": None},
+        )
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="chart", z=4,
+            data={"type": "chart", "x": 200, "y": 220, "width": 300, "height": 200,
+                  "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                  "strokeWidth": 2, "opacity": 1, "tableId": table.pk,
+                  "chartType": "bar", "title": "Sales"},
+        )
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="text", z=5, is_deleted=True,
+            data={"type": "text", "x": 0, "y": 0, "width": 80, "height": 30,
+                  "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                  "strokeWidth": 2, "opacity": 1, "text": "gone", "fontSize": 28},
+        )
+        self.shape = shape
+        self.table = table
+
+    def test_duplicate_copies_elements_and_remaps_references(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("duplicate_board", args=[self.board.pk]))
+        copy = Board.objects.get(title="Copy of Maths lesson")
+        self.assertRedirects(response, reverse("board_detail", args=[copy.pk]))
+        self.assertEqual(copy.owner, self.owner)
+        self.assertEqual(copy.background, "#fef3c7")
+        self.assertNotEqual(copy.join_code, self.board.join_code)
+        elements = list(copy.visible_elements())
+        self.assertEqual(len(elements), 4)  # deleted element not copied
+        by_kind = {element.kind: element for element in elements}
+        self.assertEqual(
+            by_kind["arrow"].data["startBinding"]["elementId"],
+            by_kind["rectangle"].pk,
+        )
+        self.assertEqual(by_kind["chart"].data["tableId"], by_kind["table"].pk)
+
+    def test_duplicate_does_not_copy_members(self):
+        self.client.force_login(self.viewer)
+        self.client.post(reverse("duplicate_board", args=[self.board.pk]))
+        copy = Board.objects.get(title="Copy of Maths lesson")
+        # The viewer becomes owner of their own copy; nobody else is on it.
+        self.assertEqual(copy.owner, self.viewer)
+        self.assertEqual(
+            list(copy.memberships.values_list("user__username", "role")),
+            [("ayesha", "owner")],
+        )
+
+    def test_non_member_cannot_duplicate(self):
+        self.client.force_login(self.outsider)
+        response = self.client.post(reverse("duplicate_board", args=[self.board.pk]))
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(Board.objects.filter(title="Copy of Maths lesson").exists())
+
+    def test_home_search_filters_boards_by_title(self):
+        other = Board.objects.create(title="Science club", owner=self.owner)
+        Membership.objects.create(board=other, user=self.owner, role="owner")
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("home"), {"q": "maths"})
+        self.assertContains(response, "Maths lesson")
+        self.assertNotContains(response, "Science club")
+        response = self.client.get(reverse("home"), {"q": "nothing-matches"})
+        self.assertContains(response, "No boards match")

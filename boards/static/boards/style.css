@@ -462,3 +462,15 @@ select {
   padding: 0.1rem 0.55rem;
   margin-left: 0.35rem;
 }
+
+.search-form { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+.search-form input[type="search"] {
+  flex: 1; min-width: 220px; padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: 1rem;
+}
+.board-card { flex-direction: row; align-items: center; justify-content: space-between; }
+.board-card-main {
+  display: flex; flex-direction: column; gap: 0.25rem;
+  text-decoration: none; color: var(--text); flex: 1;
+}

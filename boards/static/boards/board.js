@@ -56,6 +56,8 @@
   var clientCounter = 0;
   var spaceDown = false;
   var importIdMap = null; // old id -> new id during JSON import
+  var pendingRemaps = []; // batches whose bindings/table ids need remapping
+  var pasteCount = 0;
 
   function nextClientId() {
     clientCounter += 1;
@@ -1122,6 +1124,16 @@
             delete importIdMap.pending[message.client_id];
             maybeFinishImport();
           }
+          pendingRemaps.slice().forEach(function (batch) {
+            if (batch.pending[message.client_id] !== undefined) {
+              batch.map[batch.pending[message.client_id]] = el.id;
+              delete batch.pending[message.client_id];
+              batch.referenceIds = batch.referenceIds.map(function (id) {
+                return id === tempId ? el.id : id;
+              });
+              maybeFinishRemap(batch);
+            }
+          });
         } else {
           elements.set(el.id, el);
         }
@@ -2841,6 +2853,12 @@
   document.getElementById("redo-btn").addEventListener("click", redo);
   document.getElementById("duplicate-btn").addEventListener("click", duplicateSelection);
   document.getElementById("lock-btn").addEventListener("click", toggleLockSelection);
+  document.getElementById("copy-btn").addEventListener("click", function () { copySelection(false); });
+  document.getElementById("paste-btn").addEventListener("click", function () {
+    var payload = storedClipboard();
+    if (payload) pasteClipboard(payload);
+    else setStatus("Nothing copied yet. Select elements and press Ctrl+C.", "status-down");
+  });
   document.getElementById("bring-forward").addEventListener("click", function () {
     changeZOrder(1);
   });
@@ -2886,6 +2904,12 @@
         insertImageFile(items[i].getAsFile());
         return;
       }
+    }
+    var text = event.clipboardData ? event.clipboardData.getData("text") : "";
+    var payload = parseClipboardPayload(text) || (!text ? storedClipboard() : null);
+    if (payload) {
+      event.preventDefault();
+      pasteClipboard(payload);
     }
   });
   document.getElementById("copy-link").addEventListener("click", function () {
@@ -3013,36 +3037,130 @@
     render();
   }
 
-  function duplicateSelection() {
-    if (!config.canDraw || !selection.size) return;
-    var idMap = {};
+  /*
+   * Create a batch of copied elements and remap references between
+   * them (arrow bindings, chart table ids) once the server ids
+   * arrive. Used by duplicate, paste and import-style copies.
+   */
+  function createElementsBatch(items, offset) {
+    var batch = { map: {}, pending: {}, referenceIds: [] };
+    pendingRemaps.push(batch);
     var created = [];
-    Array.from(selection).forEach(function (id) {
-      var el = elements.get(id);
-      if (!el) return;
-      var data = elementData(el);
+    items.forEach(function (item) {
+      var data = clone(item.data);
+      data.x += offset;
+      data.y += offset;
       data.locked = false;
       delete data.lockedBy;
-      data.x += 30;
-      data.y += 30;
       var copy = createElement(data);
-      idMap[id] = copy.id;
       created.push(copy);
-    });
-    // Rebind duplicated arrows to duplicated shapes where possible.
-    created.forEach(function (copy) {
-      if (copy.type !== "arrow") return;
-      ["startBinding", "endBinding"].forEach(function (key) {
-        if (copy[key] && idMap[copy[key].elementId]) {
-          copy[key] = Object.assign({}, copy[key], {
-            elementId: idMap[copy[key].elementId],
-          });
-        }
+      var clientId = Object.keys(pendingCreates).find(function (key) {
+        return pendingCreates[key] === copy.id;
       });
+      if (clientId && item.oldId != null) batch.pending[clientId] = item.oldId;
+      if ((copy.type === "arrow" && (copy.startBinding || copy.endBinding)) ||
+          (copy.type === "chart" && copy.tableId)) {
+        batch.referenceIds.push(copy.id);
+      }
     });
     selection = new Set(created.map(function (el) { return el.id; }));
+    maybeFinishRemap(batch);
+    render();
+    return created;
+  }
+
+  function maybeFinishRemap(batch) {
+    if (Object.keys(batch.pending).length) return;
+    batch.referenceIds.forEach(function (id) {
+      var el = elements.get(id);
+      if (!el) return;
+      var changed = false;
+      ["startBinding", "endBinding"].forEach(function (key) {
+        if (el[key] && batch.map[el[key].elementId]) {
+          el[key] = Object.assign({}, el[key], {
+            elementId: batch.map[el[key].elementId],
+          });
+          changed = true;
+        }
+      });
+      if (el.tableId && batch.map[el.tableId]) {
+        el.tableId = batch.map[el.tableId];
+        changed = true;
+      }
+      if (changed) sendUpdate(el, true);
+    });
+    pendingRemaps = pendingRemaps.filter(function (item) { return item !== batch; });
     refreshBoundArrows(true);
     render();
+  }
+
+  function duplicateSelection() {
+    if (!config.canDraw || !selection.size) return;
+    var items = selectedElements().map(function (el) {
+      return { oldId: el.id, data: elementData(el) };
+    });
+    createElementsBatch(items, 30);
+  }
+
+  function clipboardPayload() {
+    return {
+      app: "boardflow-elements",
+      version: 1,
+      elements: selectedElements().map(function (el) {
+        return { oldId: el.id, data: elementData(el) };
+      }),
+    };
+  }
+
+  function parseClipboardPayload(text) {
+    if (!text) return null;
+    try {
+      var payload = JSON.parse(text);
+      if (payload && payload.app === "boardflow-elements" &&
+          Array.isArray(payload.elements) && payload.elements.length) {
+        return payload;
+      }
+    } catch (err) { /* ordinary clipboard text */ }
+    return null;
+  }
+
+  function storedClipboard() {
+    try {
+      return parseClipboardPayload(window.localStorage.getItem("boardflow.clipboard"));
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function copySelection(cut) {
+    if (!config.canDraw || !selection.size) return;
+    var payload = clipboardPayload();
+    if (!payload.elements.length) return;
+    pasteCount = 0;
+    try {
+      window.localStorage.setItem("boardflow.clipboard", JSON.stringify(payload));
+    } catch (err) { /* storage unavailable; system clipboard may still work */ }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(JSON.stringify(payload)).catch(function () {});
+    }
+    setStatus(
+      "Copied " + payload.elements.length + " element" +
+        (payload.elements.length === 1 ? "" : "s") + ". Paste works on other boards too.",
+      "status-live"
+    );
+    if (cut) {
+      var lockedCount = selectedElements().filter(isLocked).length;
+      deleteElements(Array.from(selection));
+      if (lockedCount) {
+        setStatus("Copied. Locked elements stayed on the board.", "status-down");
+      }
+    }
+  }
+
+  function pasteClipboard(payload) {
+    if (!config.canDraw || !payload || !payload.elements.length) return;
+    pasteCount += 1;
+    createElementsBatch(payload.elements, 30 * pasteCount);
   }
 
   function changeZOrder(direction) {
@@ -3122,6 +3240,8 @@
       event.preventDefault(); redo(); return;
     }
     if (mod && key === "d") { event.preventDefault(); duplicateSelection(); return; }
+    if (mod && key === "c") { event.preventDefault(); copySelection(false); return; }
+    if (mod && key === "x") { event.preventDefault(); copySelection(true); return; }
     if (mod && event.shiftKey && key === "l") {
       event.preventDefault(); toggleLockSelection(); return;
     }

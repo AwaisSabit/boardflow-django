@@ -134,3 +134,16 @@ payload, like code-graph charts. The client checks type and size
 before reading the file; the server independently checks the data
 URL type, base64 validity, decoded size and file signature, and
 only accepts PNG, JPEG, GIF and WebP. SVG uploads are refused.
+
+
+## Copy, paste and duplicate
+
+Copy stores the selected element payloads in local storage (and,
+where the browser allows, as a JSON envelope on the system
+clipboard), so paste works within a board and across boards.
+Pasting creates new elements first, then remaps arrow bindings and
+chart table ids from the copied ids to the new server ids once
+every create is confirmed. Copies start unlocked. Duplicating a
+whole board is a server-side copy of its visible elements and
+background into a new board owned by the copier, with the same
+reference remapping; members are not copied.

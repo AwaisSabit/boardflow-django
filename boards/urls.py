@@ -10,6 +10,7 @@ urlpatterns = [
     path("", views.home, name="home"),
     path("boards/create/", views.create_board, name="create_board"),
     path("boards/join/", views.join_board, name="join_board"),
+    path("boards/<int:board_id>/duplicate/", views.duplicate_board, name="duplicate_board"),
     path("boards/<int:board_id>/", views.board_detail, name="board_detail"),
     path("boards/<int:board_id>/rename/", views.rename_board, name="rename_board"),
     path("boards/<int:board_id>/delete/", views.delete_board, name="delete_board"),

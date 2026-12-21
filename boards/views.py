@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from .code_runner import run_code
 from .board_templates import apply_template
 from .forms import BoardForm, CreateBoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
-from .models import Board, Membership
+from .models import Board, BoardElement, Membership
 
 User = get_user_model()
 
@@ -43,12 +43,15 @@ class BoardLogoutView(LogoutView):
 
 @login_required
 def home(request):
+    query = request.GET.get("q", "").strip()
     memberships = (
         Membership.objects.filter(user=request.user)
         .select_related("board", "board__owner")
         .annotate(member_count=Count("board__memberships", distinct=True))
         .order_by("-board__updated_at")
     )
+    if query:
+        memberships = memberships.filter(board__title__icontains=query)
     create_form = CreateBoardForm()
     join_form = JoinBoardForm()
     return render(
@@ -58,6 +61,7 @@ def home(request):
             "memberships": memberships,
             "create_form": create_form,
             "join_form": join_form,
+            "query": query,
         },
     )
 
@@ -78,6 +82,57 @@ def create_board(request):
         return redirect("board_detail", board_id=board.pk)
     messages.error(request, "Give the board a title and choose a template.")
     return redirect("home")
+
+
+@login_required
+@require_POST
+def duplicate_board(request, board_id):
+    """Copy a board's elements into a new board owned by the copier.
+
+    Any member may duplicate a board they can see. Elements (with
+    arrow bindings and chart table references remapped) and the
+    background are copied; members are not - the copy starts with
+    only the copier as owner, with a fresh join code.
+    """
+    board, _membership = _member_board_or_404(request, board_id)
+    title = f"Copy of {board.title}"[:120]
+    copy = Board.objects.create(
+        title=title, owner=request.user, background=board.background
+    )
+    Membership.objects.create(
+        board=copy, user=request.user, role=Membership.Role.OWNER
+    )
+    id_map = {}
+    created = []
+    for element in board.visible_elements():
+        row = BoardElement.objects.create(
+            board=copy,
+            author=request.user,
+            kind=element.kind,
+            data=dict(element.data),
+            z=element.z,
+        )
+        id_map[element.pk] = row.pk
+        created.append(row)
+    for row in created:
+        data = dict(row.data)
+        changed = False
+        for key in ("startBinding", "endBinding"):
+            binding = data.get(key)
+            if binding and binding.get("elementId") in id_map:
+                data[key] = dict(binding, elementId=id_map[binding["elementId"]])
+                changed = True
+        if data.get("tableId") in id_map:
+            data["tableId"] = id_map[data["tableId"]]
+            changed = True
+        if changed:
+            row.data = data
+            row.save(update_fields=["data"])
+    messages.success(
+        request,
+        f"Board duplicated as '{copy.title}'. Members were not copied.",
+    )
+    return redirect("board_detail", board_id=copy.pk)
 
 
 @login_required

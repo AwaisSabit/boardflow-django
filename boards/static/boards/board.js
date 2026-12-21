@@ -58,6 +58,10 @@
   var importIdMap = null; // old id -> new id during JSON import
   var pendingRemaps = []; // batches whose bindings/table ids need remapping
   var pasteCount = 0;
+  var comments = new Map(); // thread id -> thread with replies
+  (config.comments || []).forEach(function (thread) { comments.set(thread.id, thread); });
+  var selectedCommentId = null;
+  var pendingCommentPoint = null;
 
   function nextClientId() {
     clientCounter += 1;
@@ -804,6 +808,7 @@
       ctx.setLineDash([]);
     }
     drawLasers(ctx);
+    drawCommentPins(ctx);
     ctx.restore();
 
     drawSelection(ctx);
@@ -1163,6 +1168,40 @@
         myColour = message.colour || myColour;
         renderPresence(message.presence || []);
         setPresenter(message.presenter);
+      } else if (message.type === "comment_created") {
+        var incoming = message.comment;
+        if (incoming.parent_id) {
+          var thread = comments.get(incoming.thread_id);
+          if (thread && !thread.replies.some(function (r) { return r.id === incoming.id; })) {
+            thread.replies.push(incoming);
+          }
+        } else {
+          comments.set(incoming.id, incoming);
+          selectedCommentId = incoming.id;
+          pendingCommentPoint = null;
+          document.getElementById("new-comment-form").hidden = true;
+          document.getElementById("new-comment-body").value = "";
+        }
+        renderComments();
+        render();
+      } else if (message.type === "comment_updated") {
+        comments.set(message.comment.id, message.comment);
+        renderComments();
+        render();
+      } else if (message.type === "comment_deleted") {
+        if (message.id === message.thread_id) {
+          comments.delete(message.thread_id);
+          if (selectedCommentId === message.thread_id) selectedCommentId = null;
+        } else {
+          var ownerThread = comments.get(message.thread_id);
+          if (ownerThread) {
+            ownerThread.replies = ownerThread.replies.filter(function (r) {
+              return r.id !== message.id;
+            });
+          }
+        }
+        renderComments();
+        render();
       } else if (message.type === "presence") {
         renderPresence(message.presence || []);
       } else if (message.type === "presenter") {
@@ -1307,6 +1346,196 @@
       presenceEl.appendChild(li);
     });
   }
+
+  // ---------- comments ----------
+  function commentPinAt(world) {
+    var radius = 18 / camera.zoom;
+    var found = null;
+    comments.forEach(function (thread) {
+      if (Math.hypot(world.x - thread.x, world.y - thread.y) <= radius) {
+        found = thread;
+      }
+    });
+    return found;
+  }
+
+  function drawCommentPins(ctx, pinRadius) {
+    var radius = pinRadius || 15 / camera.zoom;
+    comments.forEach(function (thread) {
+      var count = 1 + (thread.replies || []).length;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(thread.x, thread.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = thread.resolved ? "#6b7280" : "#2563eb";
+      if (thread.id === selectedCommentId) ctx.fillStyle = "#d97706";
+      ctx.fill();
+      ctx.lineWidth = radius / 7;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold " + radius + "px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(thread.resolved ? "\u2713" : String(count), thread.x, thread.y);
+      ctx.restore();
+    });
+    if (pendingCommentPoint) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pendingCommentPoint.x, pendingCommentPoint.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(37,99,235,0.45)";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function canResolveThread(thread) {
+    return config.isOwner || config.canDraw || thread.author === config.username;
+  }
+
+  function selectComment(threadId, scroll) {
+    selectedCommentId = threadId;
+    renderComments();
+    if (scroll) {
+      var node = document.querySelector(
+        '.comment-thread[data-thread-id="' + threadId + '"]'
+      );
+      if (node) node.scrollIntoView({ block: "nearest" });
+    }
+    render();
+  }
+
+  function commentNode(comment, isReply) {
+    var wrapNode = document.createElement("div");
+    if (isReply) wrapNode.className = "comment-reply";
+    var head = document.createElement("div");
+    head.className = "comment-head";
+    var author = document.createElement("span");
+    author.className = "comment-author";
+    author.textContent = comment.author;
+    head.appendChild(author);
+    var body = document.createElement("p");
+    body.className = "comment-body";
+    body.textContent = comment.body;
+    wrapNode.appendChild(head);
+    wrapNode.appendChild(body);
+    if (comment.author === config.username || config.isOwner) {
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-small";
+      del.textContent = "Delete";
+      del.addEventListener("click", function (event) {
+        event.stopPropagation();
+        send({ type: "comment_delete", id: comment.id });
+      });
+      wrapNode.appendChild(del);
+    }
+    return wrapNode;
+  }
+
+  function renderComments() {
+    var list = document.getElementById("comment-list");
+    if (!list) return;
+    list.innerHTML = "";
+    var threads = Array.from(comments.values()).sort(function (a, b) {
+      if (a.resolved !== b.resolved) return a.resolved ? 1 : -1;
+      return a.created_at < b.created_at ? -1 : 1;
+    });
+    if (!threads.length) {
+      var empty = document.createElement("p");
+      empty.className = "muted hint";
+      empty.textContent = "No comments yet.";
+      list.appendChild(empty);
+      return;
+    }
+    threads.forEach(function (thread) {
+      var node = document.createElement("div");
+      node.className = "comment-thread" +
+        (thread.resolved ? " resolved" : "") +
+        (thread.id === selectedCommentId ? " selected" : "");
+      node.dataset.threadId = thread.id;
+      node.addEventListener("click", function () {
+        selectedCommentId = thread.id;
+        renderComments();
+        render();
+      });
+      node.appendChild(commentNode(thread, false));
+      (thread.replies || []).forEach(function (reply) {
+        node.appendChild(commentNode(reply, true));
+      });
+      var actions = document.createElement("div");
+      actions.className = "comment-actions";
+      if (canResolveThread(thread)) {
+        var resolve = document.createElement("button");
+        resolve.type = "button";
+        resolve.className = "btn btn-small";
+        resolve.textContent = thread.resolved ? "Reopen" : "Resolve";
+        resolve.addEventListener("click", function (event) {
+          event.stopPropagation();
+          send({
+            type: "comment_resolve",
+            thread_id: thread.id,
+            resolved: !thread.resolved,
+          });
+        });
+        actions.appendChild(resolve);
+      }
+      var jump = document.createElement("button");
+      jump.type = "button";
+      jump.className = "btn btn-small";
+      jump.textContent = "Show pin";
+      jump.addEventListener("click", function (event) {
+        event.stopPropagation();
+        breakFollow();
+        camera.x = thread.x - wrap.clientWidth / camera.zoom / 2;
+        camera.y = thread.y - wrap.clientHeight / camera.zoom / 2;
+        onCameraChanged();
+        render();
+      });
+      actions.appendChild(jump);
+      node.appendChild(actions);
+      var form = document.createElement("form");
+      form.className = "reply-form";
+      var input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 1000;
+      input.placeholder = "Reply";
+      var submit = document.createElement("button");
+      submit.type = "submit";
+      submit.className = "btn btn-small";
+      submit.textContent = "Reply";
+      form.appendChild(input);
+      form.appendChild(submit);
+      form.addEventListener("click", function (event) { event.stopPropagation(); });
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var body = input.value.trim();
+        if (!body) return;
+        send({ type: "comment_reply", thread_id: thread.id, body: body });
+        input.value = "";
+      });
+      node.appendChild(form);
+      list.appendChild(node);
+    });
+  }
+
+  document.getElementById("new-comment-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var body = document.getElementById("new-comment-body").value.trim();
+    if (!body || !pendingCommentPoint) return;
+    send({
+      type: "comment_create",
+      x: pendingCommentPoint.x,
+      y: pendingCommentPoint.y,
+      body: body,
+    });
+  });
+  document.getElementById("new-comment-cancel").addEventListener("click", function () {
+    pendingCommentPoint = null;
+    document.getElementById("new-comment-form").hidden = true;
+    document.getElementById("new-comment-body").value = "";
+    render();
+  });
 
   // ---------- presenter ----------
   function setPresenter(next) {
@@ -1512,8 +1741,22 @@
       breakFollow();
       return;
     }
-    if (!config.canDraw && tool !== "select") return;
+    if (!config.canDraw && tool !== "select" && tool !== "comment") return;
 
+    if (tool === "comment") {
+      var pin = commentPinAt(world);
+      if (pin) {
+        selectComment(pin.id, true);
+      } else {
+        pendingCommentPoint = world;
+        document.getElementById("new-comment-form").hidden = false;
+        document.getElementById("new-comment-body").focus();
+        document.getElementById("comments-panel").scrollIntoView({ block: "nearest" });
+      }
+      gesture = { kind: "locked-select" };
+      render();
+      return;
+    }
     if (tool === "laser") {
       gesture = { kind: "laser" };
       ownLaser = [{ x: world.x, y: world.y, t: Date.now() }];
@@ -1688,6 +1931,13 @@
       }
     }
 
+    var clickedPin = commentPinAt(world);
+    if (clickedPin) {
+      selectComment(clickedPin.id, true);
+      gesture = { kind: "locked-select" };
+      render();
+      return;
+    }
     var hit = topElementAt(world, 6 / camera.zoom);
     if (hit) {
       if (event.shiftKey) {
@@ -2639,6 +2889,7 @@
     ctx.scale(scale, scale);
     ctx.translate(-bounds.x + pad, -bounds.y + pad);
     sortedElements().forEach(function (el) { drawElement(ctx, el); });
+    drawCommentPins(ctx, 15);
     out.toBlob(function (blob) {
       if (blob) download(blob, "boardflow-board-" + config.boardId + ".png");
     }, "image/png");
@@ -2738,6 +2989,16 @@
           el.stroke + '">' + escapeXml(el.stamp || el.title || "chart") + "</text>");
       }
     });
+    comments.forEach(function (thread) {
+      var count = 1 + (thread.replies || []).length;
+      parts.push(
+        '<circle cx="' + thread.x + '" cy="' + thread.y +
+        '" r="15" fill="' + (thread.resolved ? "#6b7280" : "#2563eb") + '"/>' +
+        '<text x="' + thread.x + '" y="' + (thread.y + 5) +
+        '" font-size="15" fill="#ffffff" text-anchor="middle">' +
+        (thread.resolved ? "\u2713" : count) + "</text>"
+      );
+    });
     parts.push("</svg>");
     download(new Blob([parts.join("\n")], { type: "image/svg+xml" }),
       "boardflow-board-" + config.boardId + ".svg");
@@ -2824,7 +3085,7 @@
       diamond: "crosshair", ellipse: "crosshair", arrow: "crosshair",
       line: "crosshair", pen: "crosshair", text: "text",
       eraser: "cell", laser: "none", codegraph: "crosshair",
-      table: "crosshair", frame: "crosshair", stamp: "copy",
+      table: "crosshair", frame: "crosshair", stamp: "copy", comment: "crosshair",
     };
     canvas.style.cursor = cursors[tool] || "default";
   }
@@ -3412,7 +3673,7 @@
     if (key === "i") { openImagePicker(); return; }
     if (S.TOOL_KEYS[key]) {
       var target = S.TOOL_KEYS[key];
-      if (config.canDraw || target === "select" || target === "hand") setTool(target);
+      if (config.canDraw || target === "select" || target === "hand" || target === "comment") setTool(target);
       return;
     }
     if (S.TOOL_NUMBER_KEYS[event.key]) {
@@ -3443,6 +3704,7 @@
   buildHelp();
   updateZoomLabel();
   renderFrames();
+  renderComments();
   render();
   connect();
 })();

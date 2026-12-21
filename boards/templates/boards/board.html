@@ -44,6 +44,7 @@
     <button type="button" class="tool" data-tool="text" title="Text (T)" {% if not can_draw %}disabled{% endif %}>Text</button>
     <button type="button" class="tool" data-tool="eraser" title="Eraser (E)" {% if not can_draw %}disabled{% endif %}>Eraser</button>
     <button type="button" class="tool" data-tool="laser" title="Laser pointer (K)" {% if not can_draw %}disabled{% endif %}>Laser</button>
+    <button type="button" class="tool" data-tool="comment" title="Comment pin (C). Viewers can comment too.">Comment</button>
     <button type="button" class="tool" data-tool="codegraph" title="Python code graph (G)" {% if not can_draw %}disabled{% endif %}>Code graph</button>
     <button type="button" class="tool" data-tool="table" title="Spreadsheet table (S)" {% if not can_draw %}disabled{% endif %}>Table</button>
     <button type="button" class="tool" data-tool="frame" title="Textbook frame (F)" {% if not can_draw %}disabled{% endif %}>Frame</button>
@@ -162,6 +163,19 @@
       <h2>Minimap</h2>
       <canvas id="minimap" width="288" height="180" title="Click or drag to jump around the board"></canvas>
       <p class="muted hint">The blue rectangle is your current view. Click or drag on the minimap to jump.</p>
+    </section>
+    <section class="card panel-card" id="comments-panel">
+      <h2>Comments</h2>
+      <p class="muted hint">Pick the Comment tool (C) and click the board to pin a thread. Viewers can comment and reply; drawing stays editor-only.</p>
+      <form id="new-comment-form" hidden>
+        <label for="new-comment-body">New comment</label>
+        <textarea id="new-comment-body" rows="3" maxlength="1000" placeholder="Write your comment"></textarea>
+        <div class="button-row">
+          <button type="submit" class="btn btn-primary btn-small">Pin comment</button>
+          <button type="button" class="btn btn-small" id="new-comment-cancel">Cancel</button>
+        </div>
+      </form>
+      <div id="comment-list"></div>
     </section>
     <section class="card panel-card">
       <h2>Frames (pages)</h2>

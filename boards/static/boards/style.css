@@ -480,3 +480,27 @@ select {
   border: 1px solid var(--border); border-radius: 8px;
   background: var(--board-bg); cursor: pointer; touch-action: none;
 }
+
+#comment-list { display: flex; flex-direction: column; gap: 0.7rem; margin-top: 0.7rem; }
+.comment-thread {
+  border: 1px solid var(--border); border-radius: 10px; padding: 0.65rem 0.75rem;
+  background: var(--surface-muted); cursor: pointer;
+}
+.comment-thread.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.comment-thread.resolved { opacity: 0.65; }
+.comment-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.82rem; }
+.comment-author { font-weight: 700; }
+.comment-body { margin: 0.3rem 0; white-space: pre-wrap; word-break: break-word; }
+.comment-reply { margin-left: 0.9rem; border-left: 3px solid var(--border); padding-left: 0.6rem; }
+.comment-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.45rem; }
+.reply-form { display: flex; gap: 0.4rem; margin-top: 0.5rem; }
+.reply-form input {
+  flex: 1; min-width: 0; padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+#new-comment-form textarea {
+  width: 100%; box-sizing: border-box; padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font: inherit;
+}

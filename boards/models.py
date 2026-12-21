@@ -177,3 +177,54 @@ class BoardElement(models.Model):
         payload["z"] = self.z
         payload["author"] = self.author.username if self.author else None
         return payload
+
+
+class BoardComment(models.Model):
+    """A comment pin on a board, with replies forming a thread.
+
+    The root comment carries the pin position (world coordinates).
+    Replies point at the root through ``parent`` and have no pin of
+    their own. Viewers may comment and reply even though they cannot
+    draw; resolving a thread is allowed for its author, any editor,
+    and the board owner.
+    """
+
+    board = models.ForeignKey(Board, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="board_comments"
+    )
+    parent = models.ForeignKey(
+        "self", on_delete=models.CASCADE, related_name="replies",
+        null=True, blank=True,
+    )
+    x = models.FloatField(default=0)
+    y = models.FloatField(default=0)
+    body = models.TextField()
+    resolved = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["board", "parent", "created_at"], name="boards_boar_board_i_946cb1_idx")]
+
+    def __str__(self):
+        return f"Comment by {self.author} on {self.board}"
+
+    def payload(self):
+        return {
+            "id": self.pk,
+            "thread_id": self.parent_id or self.pk,
+            "parent_id": self.parent_id,
+            "x": self.x,
+            "y": self.y,
+            "body": self.body,
+            "author": self.author.username,
+            "resolved": self.resolved,
+            "created_at": self.created_at.isoformat(),
+        }
+
+    def thread_payload(self):
+        data = self.payload()
+        data["replies"] = [reply.payload() for reply in self.replies.all()]
+        return data

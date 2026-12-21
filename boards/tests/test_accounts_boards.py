@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from boards.models import Board, BoardElement, Membership
+from boards.models import Board, BoardComment, BoardElement, Membership
 
 User = get_user_model()
 
@@ -257,3 +257,23 @@ class DuplicateAndSearchTests(TestCase):
         self.assertNotContains(response, "Science club")
         response = self.client.get(reverse("home"), {"q": "nothing-matches"})
         self.assertContains(response, "No boards match")
+
+    def test_duplicate_copies_comment_threads(self):
+        root = BoardComment.objects.create(
+            board=self.board, author=self.owner, x=40, y=50,
+            body="Check this", resolved=True,
+        )
+        BoardComment.objects.create(
+            board=self.board, author=self.viewer, parent=root, x=40, y=50,
+            body="Checked",
+        )
+        self.client.force_login(self.owner)
+        self.client.post(reverse("duplicate_board", args=[self.board.pk]))
+        copy = Board.objects.get(title="Copy of Maths lesson")
+        copied_root = copy.comments.get(parent__isnull=True)
+        self.assertEqual(copied_root.body, "Check this")
+        self.assertTrue(copied_root.resolved)
+        self.assertEqual(copied_root.author, self.owner)
+        self.assertEqual(
+            [reply.body for reply in copied_root.replies.all()], ["Checked"]
+        )

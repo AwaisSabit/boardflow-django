@@ -279,3 +279,17 @@ def validate_cursor(data):
 
 def validate_background(value):
     return _colour(value, "background")
+
+
+MAX_COMMENT_CHARS = 1000
+
+
+def validate_comment_body(body):
+    if not isinstance(body, str):
+        raise ElementError("Comment must be text.")
+    body = body.strip()
+    if not body:
+        raise ElementError("Comment cannot be empty.")
+    if len(body) > MAX_COMMENT_CHARS:
+        raise ElementError(f"Comment is longer than {MAX_COMMENT_CHARS} characters.")
+    return body

@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from .code_runner import run_code
 from .board_templates import apply_template
 from .forms import BoardForm, CreateBoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
-from .models import Board, BoardElement, Membership
+from .models import Board, BoardComment, BoardElement, Membership
 
 User = get_user_model()
 
@@ -128,6 +128,20 @@ def duplicate_board(request, board_id):
         if changed:
             row.data = data
             row.save(update_fields=["data"])
+    comment_map = {}
+    for comment in board.comments.filter(parent__isnull=True).order_by("created_at", "id"):
+        row = BoardComment.objects.create(
+            board=copy, author=request.user, x=comment.x, y=comment.y,
+            body=comment.body, resolved=comment.resolved,
+        )
+        comment_map[comment.pk] = row
+    for reply in board.comments.filter(parent__isnull=False).order_by("created_at", "id"):
+        root = comment_map.get(reply.parent_id)
+        if root is not None:
+            BoardComment.objects.create(
+                board=copy, author=request.user, parent=root,
+                x=root.x, y=root.y, body=reply.body,
+            )
     messages.success(
         request,
         f"Board duplicated as '{copy.title}'. Members were not copied.",

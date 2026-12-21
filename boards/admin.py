@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Board, BoardElement, Membership
+from .models import Board, BoardComment, BoardElement, Membership
 
 
 class MembershipInline(admin.TabularInline):
@@ -28,3 +28,10 @@ class BoardElementAdmin(admin.ModelAdmin):
     list_display = ["id", "board", "kind", "author", "is_deleted", "created_at"]
     list_filter = ["kind", "is_deleted"]
     search_fields = ["board__title", "author__username"]
+
+
+@admin.register(BoardComment)
+class BoardCommentAdmin(admin.ModelAdmin):
+    list_display = ["id", "board", "author", "parent", "resolved", "created_at"]
+    list_filter = ["resolved"]
+    search_fields = ["board__title", "author__username", "body"]

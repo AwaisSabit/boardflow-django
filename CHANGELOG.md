@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Board templates: Blank, Lesson, Brainstorm, Kanban and
+  Flowchart, picked when creating a board.
+- Element locking with a lock badge, Ctrl+Shift+L, and
+  server-enforced unlock rules.
+- Image elements: upload or paste PNG/JPEG/GIF/WebP, validated by
+  content and size on the server.
+- Copy/cut/paste within and across boards with binding remapping,
+  whole-board duplication (members not copied), and board search.
+- Minimap with click/drag navigation and zoom-to-selection
+  (Shift+2).
+- Comment pins with threaded replies and resolve/reopen; viewers
+  can comment but cannot draw.
+- Test suites grew to 94 Django tests and 43 node tests.
+
 ## 1.0.0 - 21 December 2026
 
 First release of BoardFlow, a collaborative whiteboard.

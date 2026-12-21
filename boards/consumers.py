@@ -24,10 +24,11 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db.models import Max
 
-from .models import Board, BoardElement, Membership
+from .models import Board, BoardComment, BoardElement, Membership
 from .validation import (
     ElementError,
     validate_background,
+    validate_comment_body,
     validate_cursor,
     validate_element,
 )
@@ -197,6 +198,10 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             "presenter_start": self._handle_presenter_start,
             "presenter_stop": self._handle_presenter_stop,
             "camera": self._handle_camera,
+            "comment_create": self.handle_comment_create,
+            "comment_reply": self.handle_comment_reply,
+            "comment_resolve": self.handle_comment_resolve,
+            "comment_delete": self.handle_comment_delete,
         }.get(content.get("type"))
         if handler is None:
             await self._error("Unknown message type.")
@@ -683,3 +688,121 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
     @database_sync_to_async
     def _set_background(self, background):
         Board.objects.filter(pk=self.board_id).update(background=background)
+
+    # Comments: every member, viewers included, may pin and reply.
+    # Drawing permissions are separate and unchanged.
+    async def _broadcast_comment(self, payload):
+        await self.channel_layer.group_send(
+            self.group_name, {"type": "board.comment", "payload": payload}
+        )
+
+    async def board_comment(self, event):
+        await self.send_json(event["payload"])
+
+    async def handle_comment_create(self, content):
+        try:
+            body = validate_comment_body(content.get("body"))
+            point = validate_cursor(content)
+        except ElementError as exc:
+            await self._error(str(exc))
+            return
+        comment = await self.db_create_comment(point["x"], point["y"], body)
+        await self._broadcast_comment({"type": "comment_created", "comment": comment})
+
+    async def handle_comment_reply(self, content):
+        try:
+            body = validate_comment_body(content.get("body"))
+        except ElementError as exc:
+            await self._error(str(exc))
+            return
+        comment = await self.db_create_reply(content.get("thread_id"), body)
+        if comment is None:
+            await self._error("That comment thread no longer exists.")
+            return
+        await self._broadcast_comment({"type": "comment_created", "comment": comment})
+
+    async def handle_comment_resolve(self, content):
+        result = await self.db_resolve_comment(
+            content.get("thread_id"), bool(content.get("resolved"))
+        )
+        if result is None:
+            await self._error("That comment thread no longer exists.")
+            return
+        if result is False:
+            await self._error(
+                "Only the comment author, an editor or the board owner "
+                "can resolve this thread."
+            )
+            return
+        await self._broadcast_comment({"type": "comment_updated", "comment": result})
+
+    async def handle_comment_delete(self, content):
+        result = await self.db_delete_comment(content.get("id"))
+        if result is None:
+            await self._error("That comment no longer exists.")
+            return
+        if result is False:
+            await self._error(
+                "Only the comment author or the board owner can delete it."
+            )
+            return
+        await self._broadcast_comment(
+            {"type": "comment_deleted", "id": result["id"],
+             "thread_id": result["thread_id"]}
+        )
+
+    @database_sync_to_async
+    def db_create_comment(self, x, y, body):
+        comment = BoardComment.objects.create(
+            board_id=self.board_id, author=self.user, x=x, y=y, body=body
+        )
+        return comment.thread_payload()
+
+    @database_sync_to_async
+    def db_create_reply(self, thread_id, body):
+        root = BoardComment.objects.filter(
+            pk=thread_id, board_id=self.board_id, parent__isnull=True
+        ).first()
+        if root is None:
+            return None
+        reply = BoardComment.objects.create(
+            board_id=self.board_id, author=self.user, parent=root,
+            x=root.x, y=root.y, body=body,
+        )
+        return reply.payload()
+
+    @database_sync_to_async
+    def db_resolve_comment(self, thread_id, resolved):
+        root = (
+            BoardComment.objects.filter(
+                pk=thread_id, board_id=self.board_id, parent__isnull=True
+            )
+            .prefetch_related("replies__author")
+            .first()
+        )
+        if root is None:
+            return None
+        if not (
+            root.author_id == self.user.pk
+            or self.role in (Membership.Role.OWNER, Membership.Role.EDITOR)
+        ):
+            return False
+        root.resolved = resolved
+        root.save(update_fields=["resolved", "updated_at"])
+        return root.thread_payload()
+
+    @database_sync_to_async
+    def db_delete_comment(self, comment_id):
+        comment = BoardComment.objects.filter(
+            pk=comment_id, board_id=self.board_id
+        ).first()
+        if comment is None:
+            return None
+        if not (
+            comment.author_id == self.user.pk
+            or self.role == Membership.Role.OWNER
+        ):
+            return False
+        result = {"id": comment.pk, "thread_id": comment.parent_id or comment.pk}
+        comment.delete()
+        return result

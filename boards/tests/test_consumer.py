@@ -6,7 +6,7 @@ from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.test import Client, TransactionTestCase
 
-from boards.models import Board, BoardElement, Membership
+from boards.models import Board, BoardComment, BoardElement, Membership
 from config.asgi import application
 
 User = get_user_model()
@@ -139,6 +139,120 @@ class ConsumerTests(TransactionTestCase):
         asyncio.run(run())
         element = BoardElement.objects.get(board=self.board, kind="image")
         self.assertEqual(element.data["image"], image["image"])
+
+
+    def test_viewer_can_comment_and_reply_but_not_draw(self):
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            viewer_comm, _ = await self.connect(self.viewer)
+            await owner_comm.receive_json_from()  # presence for viewer
+            await viewer_comm.send_json_to(
+                {"type": "comment_create", "x": 120, "y": 80,
+                 "body": "Please check this step"}
+            )
+            thread_id = None
+            for comm in (owner_comm, viewer_comm):
+                message = await comm.receive_json_from()
+                self.assertEqual(message["type"], "comment_created")
+                self.assertEqual(message["comment"]["author"], "ayesha")
+                self.assertEqual(message["comment"]["x"], 120)
+                thread_id = message["comment"]["id"]
+            await viewer_comm.send_json_to(
+                {"type": "comment_reply", "thread_id": thread_id,
+                 "body": "It is the second line"}
+            )
+            for comm in (owner_comm, viewer_comm):
+                message = await comm.receive_json_from()
+                self.assertEqual(message["comment"]["parent_id"], thread_id)
+            # Drawing is still refused for the viewer.
+            await viewer_comm.send_json_to(
+                {"type": "element_create", "element": rect(), "client_id": "v1"}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            await owner_comm.disconnect()
+            await viewer_comm.disconnect()
+
+        asyncio.run(run())
+        root = BoardComment.objects.get(board=self.board, parent__isnull=True)
+        self.assertEqual(root.author, self.viewer)
+        self.assertEqual(root.replies.count(), 1)
+        self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 0)
+
+    def test_comment_resolve_permissions(self):
+        root = BoardComment.objects.create(
+            board=self.board, author=self.editor, x=0, y=0, body="Question"
+        )
+
+        async def run():
+            viewer_comm, _ = await self.connect(self.viewer)
+            # A viewer cannot resolve someone else's thread.
+            await viewer_comm.send_json_to(
+                {"type": "comment_resolve", "thread_id": root.pk, "resolved": True}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            await viewer_comm.disconnect()
+
+            editor_comm, _ = await self.connect(self.editor)
+            await editor_comm.send_json_to(
+                {"type": "comment_resolve", "thread_id": root.pk, "resolved": True}
+            )
+            message = await editor_comm.receive_json_from()
+            self.assertEqual(message["type"], "comment_updated")
+            self.assertTrue(message["comment"]["resolved"])
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+        root.refresh_from_db()
+        self.assertTrue(root.resolved)
+
+    def test_comment_author_can_resolve_own_thread_and_delete(self):
+        root = BoardComment.objects.create(
+            board=self.board, author=self.viewer, x=5, y=5, body="Mine"
+        )
+        reply = BoardComment.objects.create(
+            board=self.board, author=self.editor, parent=root, x=5, y=5,
+            body="Answer",
+        )
+
+        async def run():
+            viewer_comm, _ = await self.connect(self.viewer)
+            await viewer_comm.send_json_to(
+                {"type": "comment_resolve", "thread_id": root.pk, "resolved": True}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertTrue(message["comment"]["resolved"])
+            # The viewer cannot delete the editor's reply.
+            await viewer_comm.send_json_to(
+                {"type": "comment_delete", "id": reply.pk}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            # Deleting the root removes the whole thread.
+            await viewer_comm.send_json_to(
+                {"type": "comment_delete", "id": root.pk}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "comment_deleted")
+            await viewer_comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(BoardComment.objects.filter(board=self.board).count(), 0)
+
+    def test_empty_and_overlong_comments_are_refused(self):
+        async def run():
+            viewer_comm, _ = await self.connect(self.viewer)
+            for body in ("   ", "x" * 1001):
+                await viewer_comm.send_json_to(
+                    {"type": "comment_create", "x": 0, "y": 0, "body": body}
+                )
+                message = await viewer_comm.receive_json_from()
+                self.assertEqual(message["type"], "error")
+            await viewer_comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(BoardComment.objects.count(), 0)
 
     def test_element_update_bumps_version(self):
         element = BoardElement.objects.create(

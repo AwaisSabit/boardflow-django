@@ -157,3 +157,17 @@ viewport into a small canvas, preserving aspect ratio. The mapping
 `geometry.js` with node tests, including the empty-board case.
 Clicking or dragging on the minimap recentres the camera; the blue
 rectangle always shows the live viewport.
+
+
+## Comments
+
+Comment threads are `BoardComment` rows: a root row carries the pin
+position in world coordinates, replies point at the root. The board
+page receives existing threads in its config; create, reply,
+resolve and delete travel over the same WebSocket and broadcast to
+the board group. Every member may comment and reply, including
+viewers - drawing permission is separate and unchanged. A thread
+can be resolved by its author, any editor, or the board owner;
+deleting is limited to the comment author or the board owner, and
+deleting a root deletes its replies. Clearing the drawing does not
+delete comments. Duplicating a board copies its threads.

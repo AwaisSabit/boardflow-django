@@ -35,6 +35,7 @@
         { keys: "T or 8", action: "tool-text", label: "Text" },
         { keys: "E or 0", action: "tool-eraser", label: "Eraser (removes elements)" },
         { keys: "K", action: "tool-laser", label: "Laser pointer" },
+        { keys: "C", action: "tool-comment", label: "Comment pin" },
         { keys: "G", action: "tool-codegraph", label: "Python code graph" },
         { keys: "S", action: "tool-table", label: "Spreadsheet table" },
         { keys: "F", action: "tool-frame", label: "Textbook frame (page)" },
@@ -86,7 +87,7 @@
   var HANDLERS = [
     "tool-select", "tool-hand", "tool-rectangle", "tool-diamond",
     "tool-ellipse", "tool-arrow", "tool-line", "tool-pen",
-    "tool-text", "tool-eraser", "tool-laser", "tool-codegraph",
+    "tool-text", "tool-eraser", "tool-laser", "tool-comment", "tool-codegraph",
     "tool-table", "tool-frame", "tool-stamp", "insert-image",
     "delete", "undo", "redo", "duplicate", "lock-toggle", "copy", "cut", "paste", "select-all",
     "nudge", "nudge-big", "escape", "edit-text",

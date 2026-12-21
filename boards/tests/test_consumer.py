@@ -1,0 +1,395 @@
+import asyncio
+import json
+
+from channels.testing import WebsocketCommunicator
+from django.contrib.auth import get_user_model
+from django.test import Client, TransactionTestCase
+
+from boards.models import Board, BoardElement, Membership
+from config.asgi import application
+
+User = get_user_model()
+
+
+def rect(x=0, y=0):
+    return {
+        "type": "rectangle", "x": x, "y": y, "width": 120, "height": 80,
+        "angle": 0, "stroke": "#1f2937", "fill": "#dbeafe",
+        "strokeWidth": 2, "opacity": 1,
+    }
+
+
+class ConsumerTests(TransactionTestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user("ali", password="demo12345")
+        self.editor = User.objects.create_user("ahmed", password="demo12345")
+        self.viewer = User.objects.create_user("ayesha", password="demo12345")
+        self.outsider = User.objects.create_user("outsider", password="demo12345")
+        self.board = Board.objects.create(title="Lesson", owner=self.owner)
+        Membership.objects.create(board=self.board, user=self.owner, role="owner")
+        Membership.objects.create(board=self.board, user=self.editor, role="editor")
+        Membership.objects.create(board=self.board, user=self.viewer, role="viewer")
+        for user in (self.owner, self.editor, self.viewer, self.outsider):
+            self.cookie_for(user)
+
+    def cookie_for(self, user):
+        # Computed in setUp (sync context); force_login touches the
+        # database and cannot run inside the async test body.
+        if not hasattr(self, "_cookies"):
+            self._cookies = {}
+        if user.pk not in self._cookies:
+            client = Client()
+            client.force_login(user)
+            self._cookies[user.pk] = client.cookies["sessionid"].value
+        return self._cookies[user.pk]
+
+    def communicator(self, user):
+        cookie = self._cookies[user.pk]
+        return WebsocketCommunicator(
+            application,
+            f"/ws/board/{self.board.pk}/",
+            headers=[(b"cookie", f"sessionid={cookie}".encode())],
+        )
+
+    async def connect(self, user):
+        comm = self.communicator(user)
+        connected, _ = await comm.connect()
+        self.assertTrue(connected)
+        ready = await comm.receive_json_from()
+        self.assertEqual(ready["type"], "ready")
+        # Drain the presence broadcast that follows.
+        await comm.receive_json_from()
+        return comm, ready
+
+    def test_anonymous_socket_refused(self):
+        async def run():
+            comm = WebsocketCommunicator(
+                application, f"/ws/board/{self.board.pk}/"
+            )
+            connected, code = await comm.connect()
+            self.assertFalse(connected)
+            self.assertEqual(code, 4401)
+
+        asyncio.run(run())
+
+    def test_non_member_socket_refused(self):
+        async def run():
+            comm = self.communicator(self.outsider)
+            connected, code = await comm.connect()
+            self.assertFalse(connected)
+            self.assertEqual(code, 4403)
+
+        asyncio.run(run())
+
+    def test_ready_carries_role_and_colour(self):
+        async def run():
+            comm, ready = await self.connect(self.viewer)
+            self.assertEqual(ready["role"], "viewer")
+            self.assertFalse(ready["can_draw"])
+            self.assertTrue(ready["colour"].startswith("#"))
+            await comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_element_create_broadcasts_and_persists(self):
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            editor_comm, _ = await self.connect(self.editor)
+            await owner_comm.receive_json_from()  # presence update
+            await editor_comm.send_json_to(
+                {"type": "element_create", "element": rect(), "client_id": "c1"}
+            )
+            for comm in (owner_comm, editor_comm):
+                message = await comm.receive_json_from()
+                self.assertEqual(message["type"], "element_created")
+                self.assertEqual(message["element"]["type"], "rectangle")
+                self.assertEqual(message["element"]["version"], 1)
+            await owner_comm.disconnect()
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 1)
+
+    def test_element_update_bumps_version(self):
+        element = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.editor)
+            moved = rect(x=50, y=60)
+            moved["angle"] = 0.5
+            await comm.send_json_to(
+                {"type": "element_update", "id": element.pk, "element": moved}
+            )
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "element_updated")
+            self.assertEqual(message["element"]["version"], 2)
+            self.assertEqual(message["element"]["x"], 50)
+            await comm.disconnect()
+
+        asyncio.run(run())
+        element.refresh_from_db()
+        self.assertEqual(element.version, 2)
+        self.assertEqual(element.data["angle"], 0.5)
+
+    def test_viewer_cannot_create_update_or_delete(self):
+        element = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.viewer)
+            for payload in (
+                {"type": "element_create", "element": rect()},
+                {"type": "element_update", "id": element.pk, "element": rect(9, 9)},
+                {"type": "element_delete", "id": element.pk},
+                {"type": "laser", "x": 1, "y": 2},
+                {"type": "presenter_start"},
+            ):
+                await comm.send_json_to(payload)
+                message = await comm.receive_json_from()
+                self.assertEqual(message["type"], "error", payload)
+            await comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 1)
+        element.refresh_from_db()
+        self.assertFalse(element.is_deleted)
+
+    def test_delete_and_restore_round_trip(self):
+        element = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.owner)
+            await comm.send_json_to({"type": "element_delete", "id": element.pk})
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "element_deleted")
+            await comm.send_json_to({"type": "element_restore", "id": element.pk})
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "element_created")
+            self.assertEqual(message["element"]["id"], element.pk)
+            await comm.disconnect()
+
+        asyncio.run(run())
+        element.refresh_from_db()
+        self.assertFalse(element.is_deleted)
+
+    def test_update_of_deleted_element_refused(self):
+        element = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle",
+            data=rect(), z=1, is_deleted=True,
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.owner)
+            await comm.send_json_to(
+                {"type": "element_update", "id": element.pk, "element": rect(5, 5)}
+            )
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            await comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_only_owner_can_clear(self):
+        BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="rectangle", data=rect(), z=1
+        )
+
+        async def run():
+            editor_comm, _ = await self.connect(self.editor)
+            await editor_comm.send_json_to({"type": "clear"})
+            message = await editor_comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            await editor_comm.disconnect()
+
+            owner_comm, _ = await self.connect(self.owner)
+            await owner_comm.send_json_to({"type": "clear"})
+            message = await owner_comm.receive_json_from()
+            self.assertEqual(message["type"], "board_cleared")
+            await owner_comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(self.board.visible_elements().count(), 0)
+
+    def test_presence_counts_connections_per_user(self):
+        async def run():
+            first, ready = await self.connect(self.owner)
+            self.assertEqual(len(ready["presence"]), 1)
+            second = self.communicator(self.owner)
+            connected, _ = await second.connect()
+            self.assertTrue(connected)
+            ready2 = await second.receive_json_from()
+            # Same user, two tabs: still one person present.
+            self.assertEqual(len(ready2["presence"]), 1)
+            await second.receive_json_from()
+            await first.receive_json_from()
+            editor_comm, ready3 = await self.connect(self.editor)
+            self.assertEqual(len(ready3["presence"]), 2)
+            colours = {p["username"]: p["colour"] for p in ready3["presence"]}
+            self.assertEqual(len(set(colours.values())), 2)
+            await first.disconnect()
+            await second.disconnect()
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_cursor_broadcast_with_identity(self):
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            editor_comm, _ = await self.connect(self.editor)
+            await owner_comm.receive_json_from()  # presence
+            await editor_comm.send_json_to({"type": "cursor", "x": 123, "y": 45})
+            message = await owner_comm.receive_json_from()
+            self.assertEqual(message["type"], "cursor")
+            self.assertEqual(message["username"], "ahmed")
+            self.assertEqual(message["x"], 123)
+            self.assertTrue(message["colour"].startswith("#"))
+            await owner_comm.disconnect()
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_laser_broadcasts_but_never_persists(self):
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            editor_comm, _ = await self.connect(self.editor)
+            await owner_comm.receive_json_from()
+            await editor_comm.send_json_to({"type": "laser", "x": 10, "y": 20})
+            message = await owner_comm.receive_json_from()
+            self.assertEqual(message["type"], "laser")
+            self.assertEqual(message["username"], "ahmed")
+            await editor_comm.send_json_to({"type": "laser", "off": True})
+            message = await owner_comm.receive_json_from()
+            self.assertTrue(message["off"])
+            await owner_comm.disconnect()
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+        # Nothing about the laser is stored on the board.
+        self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 0)
+
+    def test_presenter_start_camera_and_stop(self):
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            viewer_comm, _ = await self.connect(self.viewer)
+            await owner_comm.receive_json_from()  # presence
+
+            await owner_comm.send_json_to({"type": "presenter_start"})
+            for comm in (owner_comm, viewer_comm):
+                message = await comm.receive_json_from()
+                self.assertEqual(message["type"], "presenter")
+                self.assertEqual(message["presenter"]["username"], "ali")
+                await comm.receive_json_from()  # presence with badge
+
+            await owner_comm.send_json_to(
+                {"type": "camera", "camera": {"x": 100, "y": 50, "zoom": 1.5}}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "camera")
+            self.assertEqual(message["camera"]["zoom"], 1.5)
+
+            # A non-presenter's camera is ignored.
+            await viewer_comm.send_json_to(
+                {"type": "camera", "camera": {"x": 0, "y": 0, "zoom": 1}}
+            )
+            await owner_comm.send_json_to({"type": "presenter_stop"})
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "presenter")
+            self.assertIsNone(message["presenter"])
+            await owner_comm.disconnect()
+            await viewer_comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_table_cell_edit_syncs_and_persists(self):
+        table = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="table", z=1,
+            data={
+                "type": "table", "x": 0, "y": 0, "width": 400, "height": 200,
+                "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                "strokeWidth": 2, "opacity": 1, "rows": 3, "cols": 2,
+                "headerRow": True, "cells": {"A1": "Item", "B2": "10"},
+            },
+        )
+
+        async def run():
+            comm, _ = await self.connect(self.editor)
+            updated = dict(table.data)
+            updated["cells"] = {"A1": "Item", "B2": "25", "B3": "=SUM(B2:B2)"}
+            await comm.send_json_to(
+                {"type": "element_update", "id": table.pk, "element": updated}
+            )
+            message = await comm.receive_json_from()
+            self.assertEqual(message["element"]["cells"]["B2"], "25")
+            await comm.disconnect()
+
+        asyncio.run(run())
+        table.refresh_from_db()
+        self.assertEqual(table.data["cells"]["B3"], "=SUM(B2:B2)")
+
+    def test_block_reveal_broadcasts(self):
+        block = BoardElement.objects.create(
+            board=self.board, author=self.owner, kind="block", z=1,
+            data={
+                "type": "block", "x": 0, "y": 0, "width": 500, "height": 180,
+                "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+                "strokeWidth": 2, "opacity": 1, "blockKind": "question",
+                "text": "Solve 2x = 10", "answer": "x = 5",
+                "revealed": False, "fontSize": 28,
+            },
+        )
+
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            viewer_comm, _ = await self.connect(self.viewer)
+            await owner_comm.receive_json_from()
+            revealed = dict(block.data, revealed=True)
+            await owner_comm.send_json_to(
+                {"type": "element_update", "id": block.pk, "element": revealed}
+            )
+            message = await viewer_comm.receive_json_from()
+            self.assertEqual(message["type"], "element_updated")
+            self.assertTrue(message["element"]["revealed"])
+            await owner_comm.disconnect()
+            await viewer_comm.disconnect()
+
+        asyncio.run(run())
+
+    def test_invalid_element_refused_with_error(self):
+        async def run():
+            comm, _ = await self.connect(self.owner)
+            await comm.send_json_to(
+                {"type": "element_create", "element": {"type": "rectangle"}}
+            )
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "error")
+            await comm.disconnect()
+
+        asyncio.run(run())
+        self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 0)
+
+    def test_background_change_broadcasts_and_persists(self):
+        async def run():
+            comm, _ = await self.connect(self.editor)
+            await comm.send_json_to({"type": "background", "background": "#fef3c7"})
+            message = await comm.receive_json_from()
+            self.assertEqual(message["type"], "background")
+            self.assertEqual(message["background"], "#fef3c7")
+            await comm.disconnect()
+
+        asyncio.run(run())
+        self.board.refresh_from_db()
+        self.assertEqual(self.board.background, "#fef3c7")
+
+    def test_replay_order_is_z_order(self):
+        for z in (3, 1, 2):
+            BoardElement.objects.create(
+                board=self.board, author=self.owner, kind="rectangle",
+                data=rect(x=z), z=z,
+            )
+        ordered = [el.z for el in self.board.visible_elements()]
+        self.assertEqual(ordered, [1, 2, 3])

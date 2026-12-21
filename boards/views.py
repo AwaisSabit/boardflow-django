@@ -10,7 +10,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .code_runner import run_code
-from .forms import BoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
+from .board_templates import apply_template
+from .forms import BoardForm, CreateBoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
 from .models import Board, Membership
 
 User = get_user_model()
@@ -48,7 +49,7 @@ def home(request):
         .annotate(member_count=Count("board__memberships", distinct=True))
         .order_by("-board__updated_at")
     )
-    create_form = BoardForm()
+    create_form = CreateBoardForm()
     join_form = JoinBoardForm()
     return render(
         request,
@@ -64,7 +65,7 @@ def home(request):
 @login_required
 @require_POST
 def create_board(request):
-    form = BoardForm(request.POST)
+    form = CreateBoardForm(request.POST)
     if form.is_valid():
         board = form.save(commit=False)
         board.owner = request.user
@@ -72,9 +73,10 @@ def create_board(request):
         Membership.objects.create(
             board=board, user=request.user, role=Membership.Role.OWNER
         )
+        apply_template(board, form.cleaned_data["template"], request.user)
         messages.success(request, f"Board '{board.title}' created.")
         return redirect("board_detail", board_id=board.pk)
-    messages.error(request, "Give the board a title first.")
+    messages.error(request, "Give the board a title and choose a template.")
     return redirect("home")
 
 

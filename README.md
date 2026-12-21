@@ -34,6 +34,10 @@ Built as part of a 30-day portfolio challenge, Nov–Dec 2026.
   tested against the actual handlers.
 
 **Collaboration**
+- Start from a template: Blank, Lesson (textbook pages),
+  Brainstorm (topic and branches), Kanban (To do / Doing / Done)
+  or Flowchart (bound arrows). Template content is made of real,
+  editable board elements.
 - Accounts, boards with join codes and shareable links, roles:
   owner, editor, viewer. Owner invites/removes members, changes
   roles, renames, deletes. Viewers watch only - enforced on the
@@ -127,7 +131,7 @@ question and a Python code graph.
 
 ## Tests
 
-Django/Channels suite (69 tests): accounts, board pages and
+Django/Channels suite (77 tests): accounts, board pages, templates and
 roles, consumer operations with versions, permissions on every
 operation, presence counting, laser broadcast without
 persistence, presenter start/camera/stop, table sync, block

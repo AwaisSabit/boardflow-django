@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 
+from .board_templates import TEMPLATE_CHOICES
 from .models import Board, Membership
 
 
@@ -43,3 +44,16 @@ class InviteMemberForm(forms.Form):
             (Membership.Role.VIEWER, "Viewer - can watch only"),
         ]
     )
+
+
+class CreateBoardForm(BoardForm):
+    template = forms.ChoiceField(
+        label="Start from",
+        choices=TEMPLATE_CHOICES,
+        initial="blank",
+        required=False,
+        help_text="Templates add real editable elements to the new board.",
+    )
+
+    def clean_template(self):
+        return self.cleaned_data.get("template") or "blank"

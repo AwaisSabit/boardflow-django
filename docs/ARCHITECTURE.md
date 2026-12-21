@@ -16,6 +16,7 @@ Browser (canvas, tools, panels)
 Django + Channels (Daphne)
   boards/consumers.py   live ops, presence, laser, presenter
   boards/views.py       accounts, boards, members, run-code
+  boards/board_templates.py  starter scenes for new boards
   boards/validation.py  server-side element payload checks
   boards/code_runner.py restricted Python chart execution
   boards/models.py      Board, Membership, BoardElement
@@ -101,3 +102,14 @@ the same element for everyone.
 
 Honest limit: this reduces risk but is not a hardened sandbox
 for untrusted strangers. It is built for trusted class/team use.
+
+
+## Board templates
+
+New boards can start Blank or from Lesson, Brainstorm, Kanban and
+Flowchart templates. `board_templates.py` builds ordinary element
+payloads, resolves template-internal references (arrow bindings)
+to the new database ids, validates each payload with the live-edit
+rules, and stores the elements in z-order. Nothing in a template is
+special after creation: every shape, block, card and arrow can be
+moved, edited or deleted like hand-drawn content.

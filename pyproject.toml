@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "boardflow"
+version = "1.0.0"
+description = "BoardFlow - a collaborative whiteboard where everyone draws together in real time"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Awais Sabit" }]
+dependencies = [
+    "Django>=5.2,<5.3",
+    "channels>=4.2,<5",
+    "daphne>=4.1,<5",
+]

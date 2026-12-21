@@ -16,6 +16,7 @@ import math
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
+from boards.code_runner import run_code
 from boards.models import Board, BoardElement, Membership
 
 User = get_user_model()
@@ -151,6 +152,74 @@ def planning_sketch_elements():
     return elements
 
 
+SAMPLE_CODE = """import matplotlib.pyplot as plt
+
+x = [1, 2, 3, 4, 5]
+y = [value * value for value in x]
+plt.plot(x, y, marker='o')
+plt.title('y = x squared')
+plt.xlabel('x')
+plt.ylabel('y')
+plt.grid(True)
+"""
+
+
+def spreadsheet_elements():
+    """A small sales table; its chart is added after creation."""
+    return [
+        element(
+            "table", -560, 320, 560, 264,
+            rows=6, cols=3, headerRow=True,
+            cells={
+                "A1": "Month", "B1": "Sales", "C1": "Notes",
+                "A2": "Jan", "B2": "120",
+                "A3": "Feb", "B3": "145",
+                "A4": "Mar", "B4": "132",
+                "A5": "Apr", "B5": "168",
+                "A6": "Total", "B6": "=SUM(B2:B5)", "C6": "formula",
+            },
+        )
+    ]
+
+
+def textbook_elements():
+    """Two textbook frames: worked example, then practice question."""
+    return [
+        element("frame", -700, -420, 900, 640, title="Page 1 - Worked example", fill="transparent"),
+        element(
+            "block", -640, -340, 780, 90,
+            blockKind="heading", text="Solving linear equations",
+            answer="", revealed=False, fontSize=44, fill="transparent",
+        ),
+        element(
+            "block", -640, -220, 780, 200,
+            blockKind="example",
+            text="Worked example: 3x + 5 = 20. Subtract 5 from both sides: 3x = 15. Divide by 3: x = 5.",
+            answer="", revealed=False, fontSize=30, fill="transparent",
+        ),
+        element(
+            "block", -640, 20, 780, 150,
+            blockKind="paragraph",
+            text="The golden rule: whatever you do to one side of the equation, do the same to the other side.",
+            answer="", revealed=False, fontSize=28, fill="transparent",
+        ),
+        element("frame", 320, -420, 900, 640, title="Page 2 - Practice", fill="transparent"),
+        element(
+            "block", 380, -340, 780, 220,
+            blockKind="question",
+            text="Practice: solve 2x + 6 = 18.",
+            answer="Subtract 6: 2x = 12, so x = 6.",
+            revealed=False, fontSize=32, fill="transparent",
+        ),
+        element(
+            "block", 380, -80, 780, 150,
+            blockKind="paragraph",
+            text="Try it on the board, then the presenter reveals the answer.",
+            answer="", revealed=False, fontSize=28, fill="transparent",
+        ),
+    ]
+
+
 class Command(BaseCommand):
     help = "Create demo users and two pre-drawn sample boards (idempotent)."
 
@@ -181,7 +250,16 @@ class Command(BaseCommand):
                     (users["ali"], Membership.Role.EDITOR),
                     (users["ahmed"], Membership.Role.VIEWER),
                 ],
-                planning_sketch_elements(),
+                planning_sketch_elements() + spreadsheet_elements(),
+            ),
+            (
+                "Textbook Lesson",
+                users["ali"],
+                [
+                    (users["fatima"], Membership.Role.EDITOR),
+                    (users["ayesha"], Membership.Role.VIEWER),
+                ],
+                textbook_elements(),
             ),
         ]
 
@@ -222,8 +300,9 @@ class Command(BaseCommand):
                     if changed:
                         row.data = data
                         row.save(update_fields=["data"])
+                self._add_extras(board, owner, created)
                 self.stdout.write(
-                    f"Seeded board '{title}' with {len(elements)} elements "
+                    f"Seeded board '{title}' with {board.elements.count()} elements "
                     f"(join code {board.join_code})."
                 )
             else:
@@ -231,7 +310,38 @@ class Command(BaseCommand):
                     f"Board '{title}' already has drawing; left as is "
                     f"(join code {board.join_code})."
                 )
+        self._success_message()
 
+    def _add_extras(self, board, owner, created):
+        """Chart beside the spreadsheet; code graph on the textbook."""
+        for row in created:
+            if row.kind == "table":
+                BoardElement.objects.create(
+                    board=board,
+                    author=owner,
+                    kind="chart",
+                    z=row.z + 0.5,
+                    data=element(
+                        "chart", row.data["x"] + 640, row.data["y"], 520, 380,
+                        tableId=row.pk, chartType="bar",
+                        title="Monthly sales", fill="transparent",
+                    ),
+                )
+        if board.title == "Textbook Lesson":
+            result = run_code(SAMPLE_CODE, width_px=840, height_px=560)
+            BoardElement.objects.create(
+                board=board,
+                author=owner,
+                kind="codegraph",
+                z=50,
+                data=element(
+                    "codegraph", 380, 120, 520, 360,
+                    code=SAMPLE_CODE, image=result["image"] or "",
+                    fill="transparent",
+                ),
+            )
+
+    def _success_message(self):
         self.stdout.write(
             self.style.SUCCESS(
                 "Demo ready. Log in as ali / ahmed / fatima / ayesha "

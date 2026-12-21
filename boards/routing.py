@@ -1,3 +1,7 @@
-"""WebSocket routes; the board consumer arrives with live drawing."""
+from django.urls import re_path
 
-websocket_urlpatterns = []
+from .consumers import BoardConsumer
+
+websocket_urlpatterns = [
+    re_path(r"ws/board/(?P<board_id>\d+)/$", BoardConsumer.as_asgi()),
+]

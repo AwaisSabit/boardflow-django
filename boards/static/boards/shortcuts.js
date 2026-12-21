@@ -39,6 +39,7 @@
         { keys: "S", action: "tool-table", label: "Spreadsheet table" },
         { keys: "F", action: "tool-frame", label: "Textbook frame (page)" },
         { keys: "M", action: "tool-stamp", label: "Doodle stamp" },
+        { keys: "I", action: "insert-image", label: "Insert image (or paste one)" },
       ],
     },
     {
@@ -82,7 +83,7 @@
     "tool-select", "tool-hand", "tool-rectangle", "tool-diamond",
     "tool-ellipse", "tool-arrow", "tool-line", "tool-pen",
     "tool-text", "tool-eraser", "tool-laser", "tool-codegraph",
-    "tool-table", "tool-frame", "tool-stamp",
+    "tool-table", "tool-frame", "tool-stamp", "insert-image",
     "delete", "undo", "redo", "duplicate", "lock-toggle", "select-all",
     "nudge", "nudge-big", "escape", "edit-text",
     "space-pan", "wheel-pan", "wheel-zoom", "zoom-in-out",

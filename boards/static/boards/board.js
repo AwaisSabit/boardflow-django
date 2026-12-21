@@ -571,6 +571,31 @@
     ctx.restore();
   }
 
+  function drawImageElement(ctx, el) {
+    ctx.save();
+    ctx.fillStyle = "#f3f4f6";
+    ctx.fillRect(el.x, el.y, el.width, el.height);
+    var cached = imageCache[el.id];
+    if (!cached || cached.src !== el.image) {
+      var img = new Image();
+      cached = { src: el.image, img: img, ready: false };
+      imageCache[el.id] = cached;
+      img.onload = function () { cached.ready = true; render(); };
+      img.src = el.image;
+    }
+    if (cached.ready) {
+      ctx.drawImage(cached.img, el.x, el.y, el.width, el.height);
+    } else {
+      ctx.fillStyle = "#6b7280";
+      ctx.font = "18px system-ui, sans-serif";
+      ctx.fillText(el.alt || "Image", el.x + 14, el.y + 30);
+    }
+    ctx.strokeStyle = el.stroke;
+    ctx.lineWidth = el.strokeWidth;
+    ctx.strokeRect(el.x, el.y, el.width, el.height);
+    ctx.restore();
+  }
+
   function drawElement(ctx, el) {
     ctx.save();
     ctx.globalAlpha = el.opacity == null ? 1 : el.opacity;
@@ -653,6 +678,8 @@
       drawBlock(ctx, el);
     } else if (el.type === "codegraph") {
       drawCodeGraph(ctx, el);
+    } else if (el.type === "image") {
+      drawImageElement(ctx, el);
     }
     if (isLocked(el)) {
       var badge = Math.max(16, 18 / camera.zoom);
@@ -1351,7 +1378,7 @@
       var el = ordered[i];
       if (el.id === excludeId || el.id < 0) continue;
       if (["rectangle", "ellipse", "diamond", "text", "codegraph", "table",
-           "chart", "block", "stamp"].indexOf(el.type) === -1) continue;
+           "chart", "block", "stamp", "image"].indexOf(el.type) === -1) continue;
       if (G.hitTest(el, world, 6 / camera.zoom)) return el;
     }
     return null;
@@ -2466,6 +2493,49 @@
       });
   }
 
+  // ---------- image elements ----------
+  var MAX_IMAGE_BYTES = 2500000;
+  function insertImageFile(file, centre) {
+    if (!file || !config.canDraw) return;
+    if (["image/png", "image/jpeg", "image/gif", "image/webp"].indexOf(file.type) === -1) {
+      setStatus("Use a PNG, JPEG, GIF or WebP image.", "status-down");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setStatus("That image is too large. Use one under about 2.5 MB.", "status-down");
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var scale = Math.min(1, 640 / img.naturalWidth, 480 / img.naturalHeight);
+        var width = Math.max(40, Math.round(img.naturalWidth * scale));
+        var height = Math.max(40, Math.round(img.naturalHeight * scale));
+        var at = centre || screenToWorld({
+          x: wrap.clientWidth / 2, y: wrap.clientHeight / 2,
+        });
+        var el = createElement(Object.assign(
+          defaultElement("image", at.x - width / 2, at.y - height / 2, width, height),
+          { image: reader.result, alt: file.name || "Pasted image", fill: "transparent" }
+        ));
+        selection = new Set([el.id]);
+        setTool("select");
+        render();
+      };
+      img.onerror = function () {
+        setStatus("That image could not be read.", "status-down");
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function openImagePicker() {
+    if (!config.canDraw) return;
+    document.getElementById("image-file").click();
+  }
+
   // ---------- export / import ----------
   function download(blob, filename) {
     var link = document.createElement("a");
@@ -2559,7 +2629,7 @@
             (el.fontSize || 28) + '" fill="' + el.stroke + '"' + transform + ">" +
             escapeXml(line) + "</text>");
         });
-      } else if (el.type === "codegraph" && el.image) {
+      } else if ((el.type === "codegraph" || el.type === "image") && el.image) {
         parts.push('<image x="' + el.x + '" y="' + el.y + '" width="' + el.width +
           '" height="' + el.height + '" href="' + el.image + '"' + transform + "/>");
       } else if (el.type === "table") {
@@ -2801,6 +2871,22 @@
   document.getElementById("import-json").addEventListener("change", function () {
     if (this.files[0]) importJson(this.files[0]);
     this.value = "";
+  });
+  document.getElementById("insert-image-btn").addEventListener("click", openImagePicker);
+  document.getElementById("image-file").addEventListener("change", function () {
+    if (this.files[0]) insertImageFile(this.files[0]);
+    this.value = "";
+  });
+  document.addEventListener("paste", function (event) {
+    if (!config.canDraw || isTyping(event)) return;
+    var items = (event.clipboardData || {}).items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === "file" && items[i].type.indexOf("image/") === 0) {
+        event.preventDefault();
+        insertImageFile(items[i].getAsFile());
+        return;
+      }
+    }
   });
   document.getElementById("copy-link").addEventListener("click", function () {
     var button = this;
@@ -3117,6 +3203,7 @@
       render();
       return;
     }
+    if (key === "i") { openImagePicker(); return; }
     if (S.TOOL_KEYS[key]) {
       var target = S.TOOL_KEYS[key];
       if (config.canDraw || target === "select" || target === "hand") setTool(target);

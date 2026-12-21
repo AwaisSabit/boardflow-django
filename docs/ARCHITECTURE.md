@@ -125,3 +125,12 @@ the server stamps `lockedBy` from the authenticated user rather
 than trusting the client. Deletes and restores of locked elements
 are refused, board clear preserves them, and moving/deleting a
 shape is refused while a locked arrow is bound to it.
+
+
+## Image elements
+
+Uploaded and pasted images are stored as data URLs in the element
+payload, like code-graph charts. The client checks type and size
+before reading the file; the server independently checks the data
+URL type, base64 validity, decoded size and file signature, and
+only accepts PNG, JPEG, GIF and WebP. SVG uploads are refused.

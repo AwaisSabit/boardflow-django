@@ -115,7 +115,9 @@
     var w = Math.max(el.width, 0.001);
     var h = Math.max(el.height, 0.001);
 
-    if (el.type === "rectangle" || el.type === "text") {
+    if (el.type === "rectangle" || el.type === "text" || el.type === "image" ||
+        el.type === "codegraph" || el.type === "table" || el.type === "chart" ||
+        el.type === "block" || el.type === "stamp" || el.type === "frame") {
       return (
         rx >= -tolerance && rx <= w + tolerance &&
         ry >= -tolerance && ry <= h + tolerance

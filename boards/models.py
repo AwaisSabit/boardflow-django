@@ -39,6 +39,7 @@ ELEMENT_TYPES = (
     "frame",
     "block",
     "stamp",
+    "image",
 )
 
 

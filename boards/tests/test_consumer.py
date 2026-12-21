@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 
 from channels.testing import WebsocketCommunicator
@@ -109,6 +110,35 @@ class ConsumerTests(TransactionTestCase):
 
         asyncio.run(run())
         self.assertEqual(BoardElement.objects.filter(board=self.board).count(), 1)
+
+
+    def test_image_element_broadcasts_and_persists(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        image = {
+            "type": "image", "x": 10, "y": 20, "width": 320, "height": 240,
+            "angle": 0, "stroke": "#1f2937", "fill": "transparent",
+            "strokeWidth": 2, "opacity": 1,
+            "image": "data:image/png;base64," + base64.b64encode(png).decode(),
+            "alt": "Lesson diagram",
+        }
+
+        async def run():
+            owner_comm, _ = await self.connect(self.owner)
+            editor_comm, _ = await self.connect(self.editor)
+            await owner_comm.receive_json_from()
+            await editor_comm.send_json_to(
+                {"type": "element_create", "element": image, "client_id": "img1"}
+            )
+            for comm in (owner_comm, editor_comm):
+                message = await comm.receive_json_from()
+                self.assertEqual(message["element"]["type"], "image")
+                self.assertEqual(message["element"]["alt"], "Lesson diagram")
+            await owner_comm.disconnect()
+            await editor_comm.disconnect()
+
+        asyncio.run(run())
+        element = BoardElement.objects.get(board=self.board, kind="image")
+        self.assertEqual(element.data["image"], image["image"])
 
     def test_element_update_bumps_version(self):
         element = BoardElement.objects.create(

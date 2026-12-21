@@ -136,13 +136,13 @@ question and a Python code graph.
 
 ## Tests
 
-Django/Channels suite (82 tests): accounts, board pages, templates and
+Django/Channels suite (85 tests): accounts, board pages, templates and
 roles, consumer operations with versions, permissions on every
 operation, presence counting, laser broadcast without
 persistence, presenter start/camera/stop, table sync, block
 reveal, code runner safety, seed idempotence.
 
-JavaScript modules are tested under node (40 tests): geometry
+JavaScript modules are tested under node (41 tests): geometry
 (rotation, hit-testing, arrow binding through move/rotate/resize),
 the formula engine (references, ranges, functions, recalculation,
 errors), and shortcut completeness (help panel vs handlers).

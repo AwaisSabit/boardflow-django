@@ -203,6 +203,14 @@ test("arrowHead points back from the tip", () => {
   near(Math.hypot(head[0].x - 100, head[0].y), 20, 0.01);
 });
 
+test("hitTest selects image and rich elements by their box", () => {
+  ["image", "table", "codegraph", "chart", "block", "stamp", "frame"].forEach((type) => {
+    const el = { type, x: 10, y: 20, width: 100, height: 80, angle: 0 };
+    assert.ok(G.hitTest(el, { x: 60, y: 60 }, 0), type);
+    assert.ok(!G.hitTest(el, { x: 200, y: 60 }, 0), type);
+  });
+});
+
 console.log("\n" + passed + " geometry tests passed.");
 if (process.exitCode) {
   console.error("Some geometry tests FAILED.");

@@ -48,6 +48,8 @@
     <button type="button" class="tool" data-tool="table" title="Spreadsheet table (S)" {% if not can_draw %}disabled{% endif %}>Table</button>
     <button type="button" class="tool" data-tool="frame" title="Textbook frame (F)" {% if not can_draw %}disabled{% endif %}>Frame</button>
     <button type="button" class="tool" data-tool="stamp" title="Doodle stamp (M)" {% if not can_draw %}disabled{% endif %}>Stamp</button>
+    <button type="button" class="tool" id="insert-image-btn" title="Insert image (I)" {% if not can_draw %}disabled{% endif %}>Image</button>
+    <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
   </div>
 </div>
 

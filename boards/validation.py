@@ -5,6 +5,8 @@ saved or broadcast until it passes these checks, so a broken or
 hostile client cannot store junk on a shared board.
 """
 
+import base64
+import binascii
 import math
 import re
 
@@ -142,6 +144,41 @@ BLOCK_KINDS = {"heading", "paragraph", "example", "question"}
 CHART_TYPES = {"bar", "line", "pie"}
 MAX_CODE_LENGTH = 20_000
 MAX_IMAGE_DATA_URL = 3_500_000
+IMAGE_DATA_URL_RE = re.compile(
+    r"^data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$"
+)
+IMAGE_SIGNATURES = {
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpeg": (b"\xff\xd8\xff",),
+    "gif": (b"GIF87a", b"GIF89a"),
+    # WebP is RIFF....WEBP; checked separately below.
+    "webp": (b"RIFF",),
+}
+
+
+def validate_image_data_url(value):
+    """Return a safe raster-image data URL, or raise ElementError.
+
+    The declared type must match the file signature, so renaming a
+    non-image (or an SVG with script) cannot smuggle it onto a board.
+    """
+    if not isinstance(value, str) or len(value) > MAX_IMAGE_DATA_URL:
+        raise ElementError("Image is too large. Use an image under about 2.5 MB.")
+    match = IMAGE_DATA_URL_RE.match(value)
+    if not match:
+        raise ElementError("Image must be a PNG, JPEG, GIF or WebP data URL.")
+    image_type, encoded = match.groups()
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise ElementError("Image data is not valid base64.")
+    if image_type == "webp":
+        valid = len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    else:
+        valid = any(raw.startswith(sig) for sig in IMAGE_SIGNATURES[image_type])
+    if not valid:
+        raise ElementError("Image content does not match its file type.")
+    return value
 MAX_TABLE_ROWS, MAX_TABLE_COLS = 60, 26
 MAX_CELL_LENGTH = 500
 
@@ -154,12 +191,9 @@ def _validate_extra(kind, data, cleaned):
             raise ElementError("Code is too long.")
         image = data.get("image", "")
         if image:
-            if (
-                not isinstance(image, str)
-                or not image.startswith("data:image/png;base64,")
-                or len(image) > MAX_IMAGE_DATA_URL
-            ):
-                raise ElementError("Chart image must be a PNG data URL within size limits.")
+            image = validate_image_data_url(image)
+            if not image.startswith("data:image/png;base64,"):
+                raise ElementError("Chart image must be a PNG data URL.")
         cleaned["code"] = code
         cleaned["image"] = image
     elif kind == "table":
@@ -222,6 +256,12 @@ def _validate_extra(kind, data, cleaned):
         cleaned["revealed"] = bool(data.get("revealed", False))
         font_size = _number(data.get("fontSize", 28), "fontSize", limit=MAX_FONT_SIZE)
         cleaned["fontSize"] = font_size
+    elif kind == "image":
+        cleaned["image"] = validate_image_data_url(data.get("image", ""))
+        alt = data.get("alt", "")
+        if not isinstance(alt, str) or len(alt) > 200:
+            raise ElementError("Image description is too long.")
+        cleaned["alt"] = alt
     elif kind == "stamp":
         stamp = data.get("stamp")
         if stamp not in STAMPS:

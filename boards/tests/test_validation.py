@@ -1,3 +1,5 @@
+import base64
+
 from django.test import SimpleTestCase
 
 from boards.validation import ElementError, validate_element
@@ -75,8 +77,10 @@ class ValidationTests(SimpleTestCase):
             validate_element(base(
                 "codegraph", code="x = 1", image="https://example.com/x.png"
             ))
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
         cleaned = validate_element(base(
-            "codegraph", code="x = 1", image="data:image/png;base64,AAAA"
+            "codegraph", code="x = 1",
+            image="data:image/png;base64," + base64.b64encode(png).decode(),
         ))
         self.assertEqual(cleaned["code"], "x = 1")
 
@@ -106,3 +110,22 @@ class ValidationTests(SimpleTestCase):
         self.assertFalse(validate_element(base("rectangle"))["locked"])
         with self.assertRaises(ElementError):
             validate_element(base("rectangle", locked=True, lockedBy="x" * 151))
+
+    def test_image_data_url_accepts_real_png(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        cleaned = validate_element(base("image", image=data_url, alt="Diagram"))
+        self.assertEqual(cleaned["image"], data_url)
+        self.assertEqual(cleaned["alt"], "Diagram")
+
+    def test_image_data_url_refuses_spoofed_or_svg_content(self):
+        not_png = "data:image/png;base64," + base64.b64encode(b"hello").decode()
+        with self.assertRaises(ElementError):
+            validate_element(base("image", image=not_png))
+        svg = "data:image/svg+xml;base64," + base64.b64encode(
+            b"<svg><script>alert(1)</script></svg>"
+        ).decode()
+        with self.assertRaises(ElementError):
+            validate_element(base("image", image=svg))
+        with self.assertRaises(ElementError):
+            validate_element(base("image", image="data:image/png;base64,not-base64!"))

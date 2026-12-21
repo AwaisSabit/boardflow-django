@@ -20,53 +20,198 @@
 </div>
 
 {% if not can_draw %}
-  <p class="message message-info">You are a viewer on this board: you can watch everyone draw, but drawing tools are disabled.</p>
+  <p class="message message-info">You are a viewer: watch, follow the presenter, and export - drawing tools are disabled. Editors and the owner can draw, use the laser and present.</p>
 {% endif %}
+
+<div id="presenter-bar" class="presenter-bar" hidden>
+  <span id="presenter-label"></span>
+  <button type="button" class="btn btn-small" id="follow-btn" hidden>Follow presenter</button>
+  <span id="following-label" hidden>Following presenter - pan or zoom to break away.</span>
+  <button type="button" class="btn btn-small" id="frame-prev" hidden>&larr; Prev frame</button>
+  <button type="button" class="btn btn-small" id="frame-next" hidden>Next frame &rarr;</button>
+</div>
 
 <div class="toolbar" id="toolbar">
   <div class="tool-group" role="group" aria-label="Tools">
-    <button type="button" class="tool is-active" data-tool="pen" {% if not can_draw %}disabled{% endif %}>Pen</button>
-    <button type="button" class="tool" data-tool="eraser" {% if not can_draw %}disabled{% endif %}>Eraser</button>
-    <button type="button" class="tool" data-tool="line" {% if not can_draw %}disabled{% endif %}>Line</button>
-    <button type="button" class="tool" data-tool="rectangle" {% if not can_draw %}disabled{% endif %}>Rectangle</button>
-    <button type="button" class="tool" data-tool="circle" {% if not can_draw %}disabled{% endif %}>Circle</button>
-    <button type="button" class="tool" data-tool="text" {% if not can_draw %}disabled{% endif %}>Text</button>
+    <button type="button" class="tool is-active" data-tool="select" title="Selection (V)">Select</button>
+    <button type="button" class="tool" data-tool="hand" title="Hand / pan (H)">Hand</button>
+    <button type="button" class="tool" data-tool="rectangle" title="Rectangle (R)" {% if not can_draw %}disabled{% endif %}>Rect</button>
+    <button type="button" class="tool" data-tool="diamond" title="Diamond (D)" {% if not can_draw %}disabled{% endif %}>Diamond</button>
+    <button type="button" class="tool" data-tool="ellipse" title="Ellipse (O)" {% if not can_draw %}disabled{% endif %}>Ellipse</button>
+    <button type="button" class="tool" data-tool="arrow" title="Arrow (A)" {% if not can_draw %}disabled{% endif %}>Arrow</button>
+    <button type="button" class="tool" data-tool="line" title="Line (L)" {% if not can_draw %}disabled{% endif %}>Line</button>
+    <button type="button" class="tool" data-tool="pen" title="Pen (P)" {% if not can_draw %}disabled{% endif %}>Pen</button>
+    <button type="button" class="tool" data-tool="text" title="Text (T)" {% if not can_draw %}disabled{% endif %}>Text</button>
+    <button type="button" class="tool" data-tool="eraser" title="Eraser (E)" {% if not can_draw %}disabled{% endif %}>Eraser</button>
+    <button type="button" class="tool" data-tool="laser" title="Laser pointer (K)" {% if not can_draw %}disabled{% endif %}>Laser</button>
+    <button type="button" class="tool" data-tool="codegraph" title="Python code graph (G)" {% if not can_draw %}disabled{% endif %}>Code graph</button>
+    <button type="button" class="tool" data-tool="table" title="Spreadsheet table (S)" {% if not can_draw %}disabled{% endif %}>Table</button>
+    <button type="button" class="tool" data-tool="frame" title="Textbook frame (F)" {% if not can_draw %}disabled{% endif %}>Frame</button>
+    <button type="button" class="tool" data-tool="stamp" title="Doodle stamp (M)" {% if not can_draw %}disabled{% endif %}>Stamp</button>
   </div>
-  <div class="tool-group" role="group" aria-label="Colours">
-    <button type="button" class="swatch is-active" data-colour="#1f2937" style="background:#1f2937" title="Black" {% if not can_draw %}disabled{% endif %}></button>
-    <button type="button" class="swatch" data-colour="#dc2626" style="background:#dc2626" title="Red" {% if not can_draw %}disabled{% endif %}></button>
-    <button type="button" class="swatch" data-colour="#2563eb" style="background:#2563eb" title="Blue" {% if not can_draw %}disabled{% endif %}></button>
-    <button type="button" class="swatch" data-colour="#16a34a" style="background:#16a34a" title="Green" {% if not can_draw %}disabled{% endif %}></button>
-    <button type="button" class="swatch" data-colour="#f59e0b" style="background:#f59e0b" title="Orange" {% if not can_draw %}disabled{% endif %}></button>
-    <button type="button" class="swatch" data-colour="#9333ea" style="background:#9333ea" title="Purple" {% if not can_draw %}disabled{% endif %}></button>
-    <input type="color" id="colour-picker" value="#1f2937" title="Custom colour" {% if not can_draw %}disabled{% endif %}>
-  </div>
+</div>
+
+<div class="toolbar toolbar-second">
   <div class="tool-group">
-    <label for="brush-width">Brush</label>
+    <label for="brush-select">Brush</label>
+    <select id="brush-select" {% if not can_draw %}disabled{% endif %}>
+      <option value="pen">Pen</option>
+      <option value="pencil">Pencil</option>
+      <option value="marker">Marker</option>
+      <option value="brush">Brush (speed width)</option>
+      <option value="spray">Spray</option>
+      <option value="rainbow">Rainbow</option>
+    </select>
+    <label for="brush-width">Size</label>
     <input type="range" id="brush-width" min="1" max="40" value="4" {% if not can_draw %}disabled{% endif %}>
     <span id="brush-width-value">4</span>
   </div>
+  <div class="tool-group" role="group" aria-label="Stroke colour">
+    <span class="group-label">Stroke</span>
+    <span id="stroke-swatches"></span>
+    <input type="color" id="stroke-picker" value="#1f2937" title="Custom stroke colour" {% if not can_draw %}disabled{% endif %}>
+  </div>
+  <div class="tool-group" role="group" aria-label="Fill colour">
+    <span class="group-label">Fill</span>
+    <span id="fill-swatches"></span>
+    <input type="color" id="fill-picker" value="#dbeafe" title="Custom fill colour" {% if not can_draw %}disabled{% endif %}>
+  </div>
   <div class="tool-group">
-    <button type="button" class="btn btn-small" id="undo-btn" {% if not can_draw %}disabled{% endif %}>Undo mine</button>
-    <button type="button" class="btn btn-small" id="redo-btn" {% if not can_draw %}disabled{% endif %}>Redo mine</button>
+    <label for="opacity-range">Opacity</label>
+    <input type="range" id="opacity-range" min="10" max="100" value="100" {% if not can_draw %}disabled{% endif %}>
+    <label for="font-size">Text</label>
+    <select id="font-size" {% if not can_draw %}disabled{% endif %}>
+      <option value="20">20</option>
+      <option value="28" selected>28</option>
+      <option value="40">40</option>
+      <option value="56">56</option>
+    </select>
+  </div>
+  <div class="tool-group">
+    <label for="stamp-select">Stamp</label>
+    <select id="stamp-select" {% if not can_draw %}disabled{% endif %}>
+      <option value="star">Star</option>
+      <option value="heart">Heart</option>
+      <option value="smiley">Smiley</option>
+      <option value="check">Check</option>
+      <option value="cross">Cross</option>
+      <option value="thumbsup">Thumbs up</option>
+      <option value="lightbulb">Lightbulb</option>
+      <option value="question">Question</option>
+    </select>
+    <label for="block-select">Block</label>
+    <select id="block-select" {% if not can_draw %}disabled{% endif %}>
+      <option value="heading">Heading</option>
+      <option value="paragraph">Paragraph</option>
+      <option value="example">Worked example</option>
+      <option value="question">Practice question</option>
+    </select>
+    <button type="button" class="btn btn-small" id="insert-block" {% if not can_draw %}disabled{% endif %}>Insert block</button>
+  </div>
+</div>
+
+<div class="toolbar toolbar-second">
+  <div class="tool-group">
+    <button type="button" class="btn btn-small" id="undo-btn" {% if not can_draw %}disabled{% endif %}>Undo</button>
+    <button type="button" class="btn btn-small" id="redo-btn" {% if not can_draw %}disabled{% endif %}>Redo</button>
+    <button type="button" class="btn btn-small" id="duplicate-btn" {% if not can_draw %}disabled{% endif %}>Duplicate</button>
+    <button type="button" class="btn btn-small" id="bring-forward" {% if not can_draw %}disabled{% endif %}>Bring forward</button>
+    <button type="button" class="btn btn-small" id="send-backward" {% if not can_draw %}disabled{% endif %}>Send backward</button>
     {% if is_owner %}
       <button type="button" class="btn btn-small btn-danger" id="clear-btn">Clear board</button>
     {% endif %}
   </div>
   <div class="tool-group">
-    <button type="button" class="btn btn-small" id="export-png">Download PNG</button>
-    <button type="button" class="btn btn-small" id="export-svg">Download SVG</button>
+    <button type="button" class="btn btn-small" id="zoom-out">-</button>
+    <button type="button" class="btn btn-small" id="zoom-level">100%</button>
+    <button type="button" class="btn btn-small" id="zoom-in">+</button>
+    <button type="button" class="btn btn-small" id="zoom-fit">Fit</button>
+    <label class="check-label"><input type="checkbox" id="grid-toggle" checked> Grid</label>
+    <label class="check-label"><input type="checkbox" id="sketchy-toggle"> Sketchy</label>
+    <label for="bg-picker">Board</label>
+    <input type="color" id="bg-picker" value="{{ background }}" title="Board background colour" {% if not can_draw %}disabled{% endif %}>
+  </div>
+  <div class="tool-group">
+    {% if can_draw %}
+      <button type="button" class="btn btn-small btn-primary" id="present-btn">Present</button>
+    {% endif %}
+    <button type="button" class="btn btn-small" id="export-png">PNG</button>
+    <button type="button" class="btn btn-small" id="export-svg">SVG</button>
+    <button type="button" class="btn btn-small" id="export-json">Export JSON</button>
+    <label class="btn btn-small file-label">Import JSON
+      <input type="file" id="import-json" accept="application/json" hidden {% if not can_draw %}disabled{% endif %}>
+    </label>
+    <button type="button" class="btn btn-small" id="help-btn" title="Keyboard shortcuts (?)">? Shortcuts</button>
   </div>
 </div>
 
-<div class="canvas-wrap" id="canvas-wrap">
-  <canvas id="board-canvas" width="{{ board_width }}" height="{{ board_height }}"></canvas>
-  <div id="cursor-layer" aria-hidden="true"></div>
+<div class="board-layout">
+  <div class="canvas-wrap" id="canvas-wrap">
+    <canvas id="board-canvas"></canvas>
+    <div id="cursor-layer" aria-hidden="true"></div>
+    <div id="editor-layer"></div>
+  </div>
+  <aside class="side-panel">
+    <section class="card panel-card">
+      <h2>Frames (pages)</h2>
+      <ol id="frames-list" class="frames-list"></ol>
+      <p class="muted hint">Add frames with the Frame tool (F). While presenting, PageDown / PageUp steps through them.</p>
+    </section>
+    <section class="card panel-card" id="code-panel" hidden>
+      <h2>Python code graph</h2>
+      <p class="muted hint">Write Python with matplotlib, press Run, the chart appears on the board for everyone. Trusted class/team use - restrictions reduce risk but this is not a hardened sandbox for strangers.</p>
+      <div class="template-row">
+        <button type="button" class="btn btn-small" data-template="line">Line</button>
+        <button type="button" class="btn btn-small" data-template="bar">Bar</button>
+        <button type="button" class="btn btn-small" data-template="scatter">Scatter</button>
+        <button type="button" class="btn btn-small" data-template="pie">Pie</button>
+        <button type="button" class="btn btn-small" data-template="sine">Sine</button>
+        <button type="button" class="btn btn-small" data-template="histogram">Histogram</button>
+      </div>
+      <div class="code-editor-wrap">
+        <pre id="code-lines" aria-hidden="true">1</pre>
+        <textarea id="code-editor" spellcheck="false" rows="14"></textarea>
+      </div>
+      <div class="tool-group">
+        <button type="button" class="btn btn-small btn-primary" id="run-code">Run</button>
+        <button type="button" class="btn btn-small" id="close-code">Close</button>
+      </div>
+      <pre id="code-stdout" class="code-output" hidden></pre>
+      <pre id="code-error" class="code-output code-error" hidden></pre>
+    </section>
+    <section class="card panel-card" id="table-panel" hidden>
+      <h2>Spreadsheet</h2>
+      <p class="muted hint">Click a cell on the board to edit. Formulas like =SUM(A1:A5) work. Paste CSV/TSV into a cell to fill the grid.</p>
+      <div class="tool-group">
+        <button type="button" class="btn btn-small" id="table-add-row">+ Row</button>
+        <button type="button" class="btn btn-small" id="table-remove-row">- Row</button>
+        <button type="button" class="btn btn-small" id="table-add-col">+ Column</button>
+        <button type="button" class="btn btn-small" id="table-remove-col">- Column</button>
+      </div>
+      <div class="tool-group">
+        <button type="button" class="btn btn-small" data-chart="bar">Bar chart</button>
+        <button type="button" class="btn btn-small" data-chart="line">Line chart</button>
+        <button type="button" class="btn btn-small" data-chart="pie">Pie chart</button>
+        <button type="button" class="btn btn-small" id="table-export-csv">Export CSV</button>
+      </div>
+    </section>
+  </aside>
 </div>
 <p class="muted hint">
-  {% if can_draw %}Draw with mouse, pen or finger. Strokes appear for everyone as you draw.{% endif %}
-  Text tool: pick Text, then click where the label should go.
+  Infinite board: scroll to pan, Ctrl+wheel to zoom, space+drag or Hand tool to pan.
+  Arrows bind to shapes - move or rotate the shape and the arrow follows.
+  Press ? for all shortcuts.
 </p>
+
+<div id="help-panel" class="help-panel" hidden>
+  <div class="help-card">
+    <div class="help-head">
+      <h2>Keyboard shortcuts</h2>
+      <button type="button" class="btn btn-small" id="help-close">Close (Esc)</button>
+    </div>
+    <div id="help-content"></div>
+  </div>
+</div>
 
 <div class="grid-two">
   <section class="card">
@@ -96,7 +241,6 @@
         </li>
       {% endfor %}
     </ul>
-
     {% if is_owner %}
       <h3>Invite by username</h3>
       <form method="post" action="{% url 'invite_member' board.pk %}">
@@ -106,7 +250,6 @@
       </form>
       <p class="muted">Or share the join code <strong>{{ board.join_code }}</strong> - anyone with it joins as an editor.</p>
     {% endif %}
-
     {% if not is_owner %}
       <form method="post" action="{% url 'leave_board' board.pk %}"
             onsubmit="return confirm('Leave this board?');">
@@ -143,12 +286,14 @@
   "username": "{{ user.username|escapejs }}",
   "canDraw": {{ can_draw|yesno:"true,false" }},
   "isOwner": {{ is_owner|yesno:"true,false" }},
-  "width": {{ board_width }},
-  "height": {{ board_height }},
+  "background": "{{ background|escapejs }}",
   "elements": {{ elements_json|safe }}
 }
 </script>
 {% endblock %}
 {% block scripts %}
+<script src="{% static 'boards/geometry.js' %}"></script>
+<script src="{% static 'boards/formula.js' %}"></script>
+<script src="{% static 'boards/shortcuts.js' %}"></script>
 <script src="{% static 'boards/board.js' %}"></script>
 {% endblock %}

@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import BoardForm, InviteMemberForm, JoinBoardForm, RegisterForm
-from .models import BOARD_HEIGHT, BOARD_WIDTH, Board, Membership
+from .models import Board, Membership
 
 User = get_user_model()
 
@@ -126,8 +126,7 @@ def board_detail(request, board_id):
             "membership": membership,
             "members": members,
             "elements_json": json.dumps(elements),
-            "board_width": BOARD_WIDTH,
-            "board_height": BOARD_HEIGHT,
+            "background": board.background,
             "can_draw": board.can_draw(request.user),
             "is_owner": board.is_owner(request.user),
             "invite_form": InviteMemberForm(),

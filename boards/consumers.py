@@ -3,20 +3,18 @@
 One socket per open board page. The consumer:
 
 - refuses anonymous users and non-members before accepting,
-- tracks presence (connection-counted per user, so two tabs still
-  count as one person) and broadcasts join/leave,
-- streams in-progress strokes and shape previews to everyone else
-  so drawing appears as it happens,
-- saves finished elements to the database and broadcasts them,
-- enforces roles on the server: viewers can watch but every draw,
-  undo or clear message from a viewer is refused; only the owner
-  can clear the board,
-- broadcasts remote cursors with name labels.
-
-Sync model, honestly: finished elements are broadcast last-write
-style in arrival order. There is no operational transform - two
-people drawing at the same moment simply both appear, which is
-exactly right for a whiteboard.
+- tracks presence (connection-counted per user) with a distinct
+  cursor colour per person, and broadcasts join/leave,
+- syncs element operations (create / update / delete / clear /
+  background) with a per-element version counter, last-write-wins
+  per element - no operational transform, stated honestly,
+- streams in-progress freedraw strokes so drawing appears live,
+- broadcasts remote cursors in world coordinates with name labels,
+- broadcasts the laser pointer (presentation only, never saved),
+- runs presenter mode: an owner/editor presents, their camera is
+  broadcast, followers track it. Viewers can follow and watch;
+  only owners/editors can draw, laser or present. That rule is
+  enforced here on the server, not just hidden in the UI.
 """
 
 import hashlib
@@ -24,27 +22,36 @@ import time
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.db.models import Max
 
 from .models import Board, BoardElement, Membership
-from .validation import ElementError, validate_cursor, validate_element
+from .validation import (
+    ElementError,
+    validate_background,
+    validate_cursor,
+    validate_element,
+)
 
-# Presence registry: board_id -> {user_id: {"username": str, "count": int}}
-# In-memory, matching the default in-memory channel layer: one Daphne
-# process sees everyone. With Redis and several processes, presence
-# would need to move into Redis too (see README limitations).
+# Presence: board_id -> {user_id: {"username", "count", "colour"}}
+# Presenter: board_id -> {"user_id", "username"} or absent.
+# In-memory, matching the default in-memory channel layer: one
+# Daphne process sees everyone. With Redis and several processes,
+# presence/presenter state would need to move into Redis too.
 PRESENCE = {}
+PRESENTERS = {}
 
 CURSOR_COLOURS = [
-    "#dc2626", "#2563eb", "#16a34a", "#f59e0b",
-    "#9333ea", "#0891b2", "#db2777", "#65a30d",
+    "#dc2626", "#2563eb", "#16a34a", "#d97706", "#9333ea",
+    "#0891b2", "#db2777", "#65a30d", "#4f46e5", "#b45309",
+    "#0f766e", "#be185d",
 ]
 
-# Simple per-connection flood guard.
-RATE_LIMIT_MESSAGES = 600
+RATE_LIMIT_MESSAGES = 900
 RATE_LIMIT_WINDOW_SECONDS = 10
 
 
 def cursor_colour(username):
+    """Stable, distinct-ish colour per person for their cursor."""
     digest = hashlib.md5(username.encode("utf-8")).hexdigest()
     return CURSOR_COLOURS[int(digest, 16) % len(CURSOR_COLOURS)]
 
@@ -55,6 +62,7 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         self.board_id = int(self.scope["url_route"]["kwargs"]["board_id"])
         self.group_name = f"board_{self.board_id}"
         self._message_times = []
+        self.role = None
 
         if not self.user or not self.user.is_authenticated:
             await self.close(code=4401)
@@ -74,27 +82,48 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
                 "type": "ready",
                 "role": self.role,
                 "can_draw": self.can_draw,
+                "colour": cursor_colour(self.user.username),
                 "presence": presence,
+                "presenter": self._presenter_payload(),
             }
         )
         await self._broadcast_presence()
 
     async def disconnect(self, code):
-        if getattr(self, "role", None) is None:
+        if self.role is None:
             return
         await self.channel_layer.group_discard(self.group_name, self.channel_name)
         self._presence_leave()
+        # If the presenter has fully left, presentation ends.
+        presenter = PRESENTERS.get(self.board_id)
+        if presenter and presenter["user_id"] == self.user.id:
+            if self.user.id not in PRESENCE.get(self.board_id, {}):
+                PRESENTERS.pop(self.board_id, None)
+                await self.channel_layer.group_send(
+                    self.group_name,
+                    {"type": "board.presenter", "presenter": None},
+                )
         await self._broadcast_presence()
 
     @property
     def can_draw(self):
         return self.role in (Membership.Role.OWNER, Membership.Role.EDITOR)
 
-    # -- presence ----------------------------------------------------
+    @property
+    def is_presenter(self):
+        presenter = PRESENTERS.get(self.board_id)
+        return bool(presenter and presenter["user_id"] == self.user.id)
+
+    # -- presence / presenter state ----------------------------------
     def _presence_join(self):
         board_presence = PRESENCE.setdefault(self.board_id, {})
         entry = board_presence.setdefault(
-            self.user.id, {"username": self.user.username, "count": 0}
+            self.user.id,
+            {
+                "username": self.user.username,
+                "count": 0,
+                "colour": cursor_colour(self.user.username),
+            },
         )
         entry["count"] += 1
         return self._presence_list()
@@ -110,14 +139,30 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             PRESENCE.pop(self.board_id, None)
 
     def _presence_list(self):
+        presenter = PRESENTERS.get(self.board_id)
         board_presence = PRESENCE.get(self.board_id, {})
         return sorted(
             (
-                {"username": e["username"], "colour": cursor_colour(e["username"])}
+                {
+                    "username": e["username"],
+                    "colour": e["colour"],
+                    "presenting": bool(
+                        presenter and presenter["username"] == e["username"]
+                    ),
+                }
                 for e in board_presence.values()
             ),
             key=lambda item: item["username"].lower(),
         )
+
+    def _presenter_payload(self):
+        presenter = PRESENTERS.get(self.board_id)
+        if not presenter:
+            return None
+        return {
+            "username": presenter["username"],
+            "colour": cursor_colour(presenter["username"]),
+        }
 
     async def _broadcast_presence(self):
         await self.channel_layer.group_send(
@@ -128,6 +173,9 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
     async def board_presence(self, event):
         await self.send_json({"type": "presence", "presence": event["presence"]})
 
+    async def board_presenter(self, event):
+        await self.send_json({"type": "presenter", "presenter": event["presenter"]})
+
     # -- receiving ---------------------------------------------------
     async def receive_json(self, content, **kwargs):
         if not self._within_rate_limit():
@@ -136,17 +184,19 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         if not isinstance(content, dict):
             await self._error("Message must be an object.")
             return
-
-        message_type = content.get("type")
         handler = {
+            "element_create": self._handle_element_create,
+            "element_update": self._handle_element_update,
+            "element_delete": self._handle_element_delete,
             "stroke_chunk": self._handle_stroke_chunk,
-            "preview_shape": self._handle_preview_shape,
-            "element_add": self._handle_element_add,
-            "undo": self._handle_undo,
-            "redo": self._handle_redo,
             "clear": self._handle_clear,
+            "background": self._handle_background,
             "cursor": self._handle_cursor,
-        }.get(message_type)
+            "laser": self._handle_laser,
+            "presenter_start": self._handle_presenter_start,
+            "presenter_stop": self._handle_presenter_stop,
+            "camera": self._handle_camera,
+        }.get(content.get("type"))
         if handler is None:
             await self._error("Unknown message type.")
             return
@@ -163,25 +213,108 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
     async def _error(self, message):
         await self.send_json({"type": "error", "message": message})
 
-    async def _require_draw(self):
+    async def _require_draw(self, action="draw"):
         if self.can_draw:
             return True
-        await self._error("Viewers cannot draw on this board.")
+        await self._error(f"Viewers cannot {action} on this board.")
         return False
 
-    async def _handle_stroke_chunk(self, content):
-        """In-progress stroke points: broadcast live, never saved."""
+    # -- element operations ------------------------------------------
+    async def _handle_element_create(self, content):
         if not await self._require_draw():
             return
         try:
+            cleaned = validate_element(content.get("element"))
+        except ElementError as exc:
+            await self._error(str(exc))
+            return
+        element = await self._create_element(cleaned)
+        await self.channel_layer.group_send(
+            self.group_name,
+            {
+                "type": "board.element_created",
+                "element": element,
+                "client_id": str(content.get("client_id", ""))[:64],
+            },
+        )
+
+    async def board_element_created(self, event):
+        await self.send_json(
+            {
+                "type": "element_created",
+                "element": event["element"],
+                "client_id": event.get("client_id", ""),
+            }
+        )
+
+    async def _handle_element_update(self, content):
+        if not await self._require_draw("edit elements"):
+            return
+        element_id = content.get("id")
+        if isinstance(element_id, bool) or not isinstance(element_id, int):
+            await self._error("Element id is required.")
+            return
+        try:
+            cleaned = validate_element(content.get("element"))
+        except ElementError as exc:
+            await self._error(str(exc))
+            return
+        z = content.get("z")
+        if z is not None and (isinstance(z, bool) or not isinstance(z, (int, float))):
+            await self._error("z must be a number.")
+            return
+        element = await self._update_element(element_id, cleaned, z)
+        if element is None:
+            await self._error("That element no longer exists.")
+            return
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.element_updated", "element": element},
+        )
+
+    async def board_element_updated(self, event):
+        await self.send_json({"type": "element_updated", "element": event["element"]})
+
+    async def _handle_element_delete(self, content):
+        if not await self._require_draw("delete elements"):
+            return
+        element_id = content.get("id")
+        if isinstance(element_id, bool) or not isinstance(element_id, int):
+            await self._error("Element id is required.")
+            return
+        deleted = await self._delete_element(element_id)
+        if not deleted:
+            await self._error("That element no longer exists.")
+            return
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.element_deleted", "element_id": element_id},
+        )
+
+    async def board_element_deleted(self, event):
+        await self.send_json(
+            {"type": "element_deleted", "element_id": event["element_id"]}
+        )
+
+    async def _handle_stroke_chunk(self, content):
+        """In-progress freedraw points: broadcast live, never saved."""
+        if not await self._require_draw():
+            return
+        points = content.get("points")
+        try:
             cleaned = validate_element(
-                BoardElement.Kind.STROKE,
                 {
-                    "points": content.get("points"),
-                    "colour": content.get("colour"),
-                    "width": content.get("width"),
-                    "eraser": content.get("eraser", False),
-                },
+                    "type": "freedraw",
+                    "x": 0,
+                    "y": 0,
+                    "width": 0,
+                    "height": 0,
+                    "points": points if isinstance(points, list) and len(points) >= 2 else [[0, 0], [0, 0]],
+                    "widths": content.get("widths"),
+                    "stroke": content.get("colour", "#1f2937"),
+                    "strokeWidth": content.get("width", 2),
+                    "opacity": content.get("opacity", 1),
+                }
             )
         except ElementError as exc:
             await self._error(str(exc))
@@ -193,7 +326,11 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
                 "sender": self.channel_name,
                 "client_id": str(content.get("client_id", ""))[:64],
                 "username": self.user.username,
-                **cleaned,
+                "points": cleaned["points"],
+                "widths": cleaned.get("widths"),
+                "colour": cleaned["stroke"],
+                "width": cleaned["strokeWidth"],
+                "opacity": cleaned["opacity"],
             },
         )
 
@@ -206,98 +343,11 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
                 "client_id": event["client_id"],
                 "username": event["username"],
                 "points": event["points"],
+                "widths": event["widths"],
                 "colour": event["colour"],
                 "width": event["width"],
-                "eraser": event["eraser"],
+                "opacity": event["opacity"],
             }
-        )
-
-    async def _handle_preview_shape(self, content):
-        if not await self._require_draw():
-            return
-        try:
-            cleaned = validate_element(BoardElement.Kind.SHAPE, content.get("data"))
-        except ElementError as exc:
-            await self._error(str(exc))
-            return
-        await self.channel_layer.group_send(
-            self.group_name,
-            {
-                "type": "board.preview_shape",
-                "sender": self.channel_name,
-                "client_id": str(content.get("client_id", ""))[:64],
-                "username": self.user.username,
-                "data": cleaned,
-            },
-        )
-
-    async def board_preview_shape(self, event):
-        if event["sender"] == self.channel_name:
-            return
-        await self.send_json(
-            {
-                "type": "preview_shape",
-                "client_id": event["client_id"],
-                "username": event["username"],
-                "data": event["data"],
-            }
-        )
-
-    async def _handle_element_add(self, content):
-        if not await self._require_draw():
-            return
-        kind = content.get("kind")
-        try:
-            cleaned = validate_element(kind, content.get("data"))
-        except ElementError as exc:
-            await self._error(str(exc))
-            return
-        element = await self._save_element(kind, cleaned)
-        await self.channel_layer.group_send(
-            self.group_name,
-            {
-                "type": "board.element_added",
-                "element": element,
-                "client_id": str(content.get("client_id", ""))[:64],
-            },
-        )
-
-    async def board_element_added(self, event):
-        await self.send_json(
-            {
-                "type": "element_added",
-                "element": event["element"],
-                "client_id": event.get("client_id", ""),
-            }
-        )
-
-    async def _handle_undo(self, content):
-        if not await self._require_draw():
-            return
-        element_id = await self._undo_own()
-        if element_id is None:
-            await self._error("Nothing of yours to undo.")
-            return
-        await self.channel_layer.group_send(
-            self.group_name,
-            {"type": "board.element_removed", "element_id": element_id},
-        )
-
-    async def board_element_removed(self, event):
-        await self.send_json(
-            {"type": "element_removed", "element_id": event["element_id"]}
-        )
-
-    async def _handle_redo(self, content):
-        if not await self._require_draw():
-            return
-        element = await self._redo_own()
-        if element is None:
-            await self._error("Nothing of yours to redo.")
-            return
-        await self.channel_layer.group_send(
-            self.group_name,
-            {"type": "board.element_added", "element": element, "client_id": ""},
         )
 
     async def _handle_clear(self, content):
@@ -305,18 +355,34 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
             await self._error("Only the board owner can clear the board.")
             return
         await self._clear_board()
-        await self.channel_layer.group_send(
-            self.group_name, {"type": "board.cleared"}
-        )
+        await self.channel_layer.group_send(self.group_name, {"type": "board.cleared"})
 
     async def board_cleared(self, event):
         await self.send_json({"type": "board_cleared"})
 
+    async def _handle_background(self, content):
+        if not await self._require_draw("change the background"):
+            return
+        try:
+            background = validate_background(content.get("background"))
+        except ElementError as exc:
+            await self._error(str(exc))
+            return
+        await self._set_background(background)
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.background", "background": background},
+        )
+
+    async def board_background(self, event):
+        await self.send_json({"type": "background", "background": event["background"]})
+
+    # -- cursor / laser / presenter ----------------------------------
     async def _handle_cursor(self, content):
         try:
             cleaned = validate_cursor(content)
         except ElementError:
-            return  # Cursors are decoration; drop bad ones silently.
+            return
         await self.channel_layer.group_send(
             self.group_name,
             {
@@ -324,6 +390,7 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
                 "sender": self.channel_name,
                 "username": self.user.username,
                 "colour": cursor_colour(self.user.username),
+                "presenting": self.is_presenter,
                 **cleaned,
             },
         )
@@ -336,8 +403,121 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
                 "type": "cursor",
                 "username": event["username"],
                 "colour": event["colour"],
+                "presenting": event["presenting"],
                 "x": event["x"],
                 "y": event["y"],
+            }
+        )
+
+    async def _handle_laser(self, content):
+        """Laser pointer: live only, never saved to the board."""
+        if not await self._require_draw("use the laser pointer"):
+            return
+        if content.get("off"):
+            await self.channel_layer.group_send(
+                self.group_name,
+                {
+                    "type": "board.laser",
+                    "sender": self.channel_name,
+                    "username": self.user.username,
+                    "off": True,
+                },
+            )
+            return
+        try:
+            cleaned = validate_cursor(content)
+        except ElementError:
+            return
+        await self.channel_layer.group_send(
+            self.group_name,
+            {
+                "type": "board.laser",
+                "sender": self.channel_name,
+                "username": self.user.username,
+                "colour": cursor_colour(self.user.username),
+                "presenting": self.is_presenter,
+                "off": False,
+                **cleaned,
+            },
+        )
+
+    async def board_laser(self, event):
+        if event["sender"] == self.channel_name:
+            return
+        payload = {
+            "type": "laser",
+            "username": event["username"],
+            "off": event["off"],
+        }
+        if not event["off"]:
+            payload.update(
+                {
+                    "colour": event["colour"],
+                    "presenting": event["presenting"],
+                    "x": event["x"],
+                    "y": event["y"],
+                }
+            )
+        await self.send_json(payload)
+
+    async def _handle_presenter_start(self, content):
+        if not await self._require_draw("present"):
+            return
+        PRESENTERS[self.board_id] = {
+            "user_id": self.user.id,
+            "username": self.user.username,
+        }
+        await self.channel_layer.group_send(
+            self.group_name,
+            {"type": "board.presenter", "presenter": self._presenter_payload()},
+        )
+        await self._broadcast_presence()
+
+    async def _handle_presenter_stop(self, content):
+        if not self.is_presenter and self.role != Membership.Role.OWNER:
+            await self._error("Only the presenter or the owner can stop presenting.")
+            return
+        PRESENTERS.pop(self.board_id, None)
+        await self.channel_layer.group_send(
+            self.group_name, {"type": "board.presenter", "presenter": None}
+        )
+        await self._broadcast_presence()
+
+    async def _handle_camera(self, content):
+        """Presenter camera broadcast; followers track it live."""
+        if not self.is_presenter:
+            return
+        camera = content.get("camera")
+        if not isinstance(camera, dict):
+            return
+        try:
+            cleaned = {
+                "x": float(camera["x"]),
+                "y": float(camera["y"]),
+                "zoom": float(camera["zoom"]),
+            }
+        except (KeyError, TypeError, ValueError):
+            return
+        if not (0.05 <= cleaned["zoom"] <= 10):
+            return
+        await self.channel_layer.group_send(
+            self.group_name,
+            {
+                "type": "board.camera",
+                "sender": self.channel_name,
+                "username": self.user.username,
+                "camera": cleaned,
+            },
+        )
+
+    async def board_camera(self, event):
+        if event["sender"] == self.channel_name:
+            return
+        await self.send_json(
+            {
+                "type": "camera",
+                "username": event["username"],
+                "camera": event["camera"],
             }
         )
 
@@ -350,44 +530,48 @@ class BoardConsumer(AsyncJsonWebsocketConsumer):
         return board.role_for(self.user)
 
     @database_sync_to_async
-    def _save_element(self, kind, cleaned):
+    def _create_element(self, cleaned):
+        top_z = (
+            BoardElement.objects.filter(board_id=self.board_id, is_deleted=False)
+            .aggregate(top=Max("z"))["top"]
+            or 0
+        )
         element = BoardElement.objects.create(
-            board_id=self.board_id, author=self.user, kind=kind, data=cleaned
+            board_id=self.board_id,
+            author=self.user,
+            kind=cleaned["type"],
+            data=cleaned,
+            z=top_z + 1,
         )
         Board.objects.filter(pk=self.board_id).update(updated_at=element.created_at)
         return element.to_payload()
 
     @database_sync_to_async
-    def _undo_own(self):
-        element = (
-            BoardElement.objects.filter(
-                board_id=self.board_id, author=self.user, is_deleted=False
-            )
-            .order_by("-id")
-            .first()
-        )
+    def _update_element(self, element_id, cleaned, z):
+        element = BoardElement.objects.filter(
+            pk=element_id, board_id=self.board_id, is_deleted=False
+        ).first()
         if element is None:
             return None
-        element.undo()
-        return element.pk
-
-    @database_sync_to_async
-    def _redo_own(self):
-        element = (
-            BoardElement.objects.filter(
-                board_id=self.board_id,
-                author=self.user,
-                is_deleted=True,
-                undone_at__isnull=False,
-            )
-            .order_by("-undone_at", "-id")
-            .first()
-        )
-        if element is None:
-            return None
-        element.redo()
+        element.kind = cleaned["type"]
+        element.data = cleaned
+        if z is not None:
+            element.z = float(z)
+        element.version += 1
+        element.save(update_fields=["kind", "data", "z", "version", "updated_at"])
         return element.to_payload()
 
     @database_sync_to_async
+    def _delete_element(self, element_id):
+        updated = BoardElement.objects.filter(
+            pk=element_id, board_id=self.board_id, is_deleted=False
+        ).update(is_deleted=True)
+        return bool(updated)
+
+    @database_sync_to_async
     def _clear_board(self):
-        BoardElement.objects.filter(board_id=self.board_id).delete()
+        BoardElement.objects.filter(board_id=self.board_id).update(is_deleted=True)
+
+    @database_sync_to_async
+    def _set_background(self, background):
+        Board.objects.filter(pk=self.board_id).update(background=background)

@@ -1,15 +1,19 @@
 """BoardFlow data model.
 
-A board is a shared drawing surface. People join a board through a
+A board is a shared, infinite drawing surface. People join through a
 membership, which carries their role (owner, editor or viewer).
-Everything drawn on a board is a BoardElement: a pen stroke, a shape
-or a text label. Elements are stored in drawing order and replayed
-in that order when someone opens the board, so late joiners see the
-full picture.
+Everything on a board is a BoardElement in *world coordinates*:
+rectangle, ellipse, diamond, line, arrow, freedraw stroke or text.
+Each element carries its position, size, rotation angle, colours,
+stroke width, opacity and z-order in its JSON payload, plus arrow
+bindings (which shape each arrow endpoint is attached to).
 
-Coordinates live in a fixed logical space (BOARD_WIDTH x
-BOARD_HEIGHT). Every screen scales that space to fit, so a stroke
-drawn on a phone lands in the same place on a desktop.
+Elements are stored with a per-element version counter. Sync is
+last-write-wins per element: the newest update the server accepts
+wins, and its version is broadcast so clients can order updates.
+There is no operational transform - for a whiteboard, two people
+moving different elements simply both appear, and two people moving
+the same element resolve to whoever wrote last.
 """
 
 import secrets
@@ -17,13 +21,19 @@ import string
 
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
-
-BOARD_WIDTH = 1600
-BOARD_HEIGHT = 1000
 
 JOIN_CODE_ALPHABET = string.ascii_uppercase + string.digits
 JOIN_CODE_LENGTH = 8
+
+ELEMENT_TYPES = (
+    "rectangle",
+    "ellipse",
+    "diamond",
+    "line",
+    "arrow",
+    "freedraw",
+    "text",
+)
 
 
 def generate_join_code():
@@ -39,6 +49,8 @@ class Board(models.Model):
     join_code = models.CharField(
         max_length=JOIN_CODE_LENGTH, unique=True, default=generate_join_code
     )
+    # Board background colour, shared by everyone on the board.
+    background = models.CharField(max_length=7, default="#ffffff")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -67,8 +79,8 @@ class Board(models.Model):
         return bool(user and user.is_authenticated and self.owner_id == user.id)
 
     def visible_elements(self):
-        """Elements in drawing order, excluding undone ones."""
-        return self.elements.filter(is_deleted=False).order_by("id")
+        """Live elements in z-order (drawing order)."""
+        return self.elements.filter(is_deleted=False).order_by("z", "id")
 
 
 class Membership(models.Model):
@@ -95,24 +107,39 @@ class Membership(models.Model):
 
 
 class BoardElement(models.Model):
-    """One drawn thing: a stroke, a shape or a text label.
+    """One element of the scene.
 
-    The drawing payload lives in ``data`` as JSON:
+    The full element lives in ``data`` as JSON:
 
-    - stroke: {"points": [[x, y], ...], "colour": "#1f2937", "width": 4,
-               "eraser": false}
-    - shape:  {"shape": "line"|"rectangle"|"circle", "x1": .., "y1": ..,
-               "x2": .., "y2": .., "colour": .., "width": ..}
-    - text:   {"x": .., "y": .., "text": "Label", "colour": .., "size": 28}
+        {
+          "type": "rectangle" | "ellipse" | "diamond" | "line" |
+                  "arrow" | "freedraw" | "text",
+          "x": .., "y": ..,            # top-left of unrotated box, world coords
+          "width": .., "height": ..,
+          "angle": ..,                 # radians, rotation about the centre
+          "stroke": "#1f2937",
+          "fill": "#ffffff" | "transparent",
+          "strokeWidth": 2,
+          "opacity": 1.0,
+          "points": [[x, y], ...],     # line/arrow/freedraw, relative to x/y
+          "widths": [..],              # optional per-point brush widths
+          "text": "..", "fontSize": 28,          # text only
+          "startBinding": {"elementId": 12, "fx": 0.5, "fy": 0.0} | null,
+          "endBinding":   {"elementId": 34, "fx": -0.5, "fy": 0.0} | null
+        }
 
-    Undo is a soft delete (``is_deleted`` plus ``undone_at``) so redo
-    can bring the element back exactly where it was.
+    A binding anchor (fx, fy) is the bound point expressed as a
+    fraction of the shape's width/height from its centre, in the
+    shape's own unrotated frame. When the shape moves, resizes or
+    rotates, the arrow endpoint is recomputed from the anchor, so
+    the arrow stays attached - including through rotation.
+
+    ``z`` is a float so bring-forward/send-backward can slot an
+    element between neighbours without renumbering the scene.
+    ``version`` increments on every accepted update.
+    Deletes are soft (``is_deleted``) so a late update for a deleted
+    element can be recognised and refused instead of resurrecting it.
     """
-
-    class Kind(models.TextChoices):
-        STROKE = "stroke", "Stroke"
-        SHAPE = "shape", "Shape"
-        TEXT = "text", "Text"
 
     board = models.ForeignKey(Board, on_delete=models.CASCADE, related_name="elements")
     author = models.ForeignKey(
@@ -121,33 +148,25 @@ class BoardElement(models.Model):
         null=True,
         related_name="board_elements",
     )
-    kind = models.CharField(max_length=10, choices=Kind.choices)
+    kind = models.CharField(max_length=12)  # mirrors data["type"]
     data = models.JSONField(default=dict)
+    z = models.FloatField(default=0)
+    version = models.PositiveIntegerField(default=1)
     is_deleted = models.BooleanField(default=False)
-    undone_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["id"]
-        indexes = [models.Index(fields=["board", "is_deleted", "id"])]
+        ordering = ["z", "id"]
+        indexes = [models.Index(fields=["board", "is_deleted", "z"])]
 
     def __str__(self):
         return f"{self.kind} #{self.pk} on {self.board}"
 
     def to_payload(self):
-        return {
-            "id": self.pk,
-            "kind": self.kind,
-            "data": self.data,
-            "author": self.author.username if self.author else None,
-        }
-
-    def undo(self):
-        self.is_deleted = True
-        self.undone_at = timezone.now()
-        self.save(update_fields=["is_deleted", "undone_at"])
-
-    def redo(self):
-        self.is_deleted = False
-        self.undone_at = None
-        self.save(update_fields=["is_deleted", "undone_at"])
+        payload = dict(self.data)
+        payload["id"] = self.pk
+        payload["version"] = self.version
+        payload["z"] = self.z
+        payload["author"] = self.author.username if self.author else None
+        return payload

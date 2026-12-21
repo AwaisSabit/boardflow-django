@@ -5,6 +5,10 @@ and sample drawing is only added to a board that has no elements yet.
 
 Demo logins (password for all of them: demo12345):
     ali, ahmed, fatima, ayesha
+
+The sample boards use the real element model - shapes, text, a
+freedraw underline, and arrows *bound* to shapes, so moving or
+rotating a box in the demo keeps its arrows attached.
 """
 
 import math
@@ -19,101 +23,131 @@ DEMO_PASSWORD = "demo12345"
 DEMO_USERS = ["ali", "ahmed", "fatima", "ayesha"]
 
 
-def stroke(points, colour="#1f2937", width=4):
-    return BoardElement.Kind.STROKE, {
-        "points": points,
-        "colour": colour,
-        "width": width,
-        "eraser": False,
-    }
-
-
-def shape(name, x1, y1, x2, y2, colour="#2563eb", width=4):
-    return BoardElement.Kind.SHAPE, {
-        "shape": name,
-        "x1": x1,
-        "y1": y1,
-        "x2": x2,
-        "y2": y2,
-        "colour": colour,
-        "width": width,
-    }
-
-
-def text(x, y, label, colour="#1f2937", size=32):
-    return BoardElement.Kind.TEXT, {
+def element(kind, x, y, width, height, **extra):
+    data = {
+        "type": kind,
         "x": x,
         "y": y,
-        "text": label,
-        "colour": colour,
-        "size": size,
+        "width": width,
+        "height": height,
+        "angle": 0,
+        "stroke": "#1f2937",
+        "fill": "transparent",
+        "strokeWidth": 3,
+        "opacity": 1,
     }
+    data.update(extra)
+    return data
+
+
+def text(x, y, label, size=32, colour="#1f2937"):
+    # Rough text metrics; the client re-measures when editing.
+    width = max(60, int(len(label) * size * 0.55))
+    return element(
+        "text", x, y, width, int(size * 1.25),
+        text=label, fontSize=size, stroke=colour,
+    )
+
+
+def bound_arrow(start, end, start_id, end_id, start_anchor, end_anchor, colour="#1f2937"):
+    """Arrow between two world points, bound to two shapes.
+
+    start_id/end_id are indexes into the element list being built;
+    they are resolved to real database ids after creation.
+    """
+    x = min(start[0], end[0])
+    y = min(start[1], end[1])
+    return element(
+        "arrow",
+        x,
+        y,
+        abs(end[0] - start[0]),
+        abs(end[1] - start[1]),
+        points=[[start[0] - x, start[1] - y], [end[0] - x, end[1] - y]],
+        stroke=colour,
+        startBinding={"elementIndex": start_id, "fx": start_anchor[0], "fy": start_anchor[1]},
+        endBinding={"elementIndex": end_id, "fx": end_anchor[0], "fy": end_anchor[1]},
+    )
 
 
 def lesson_diagram_elements():
-    """A simple graph lesson: axes, a curve, labels."""
+    """A graph lesson: title, axes, parabola, labels, a bound arrow."""
     elements = [
-        text(120, 70, "Quadratic graph: y = x squared", size=40),
-        # Axes.
-        shape("line", 220, 820, 220, 180, colour="#1f2937"),
-        shape("line", 140, 820, 1200, 820, colour="#1f2937"),
-        text(190, 130, "y", size=36),
-        text(1215, 800, "x", size=36),
-        # Arrow heads.
-        shape("line", 220, 180, 200, 220, colour="#1f2937"),
-        shape("line", 220, 180, 240, 220, colour="#1f2937"),
-        shape("line", 1200, 820, 1160, 800, colour="#1f2937"),
-        shape("line", 1200, 820, 1160, 840, colour="#1f2937"),
+        text(-420, -380, "Quadratic graph: y = x squared", size=44),
+        element("line", -300, -300, 0, 640, points=[[0, 640], [0, 0]]),
+        element("line", -380, 340, 1060, 0, points=[[0, 0], [1060, 0]]),
+        text(-335, -355, "y", size=36),
+        text(695, 315, "x", size=36),
     ]
-    # Parabola points, vertex at (620, 820).
     points = []
     for step in range(-40, 41):
-        x = 620 + step * 11
-        y = 820 - (step * step) * 0.32
-        points.append([round(x, 1), round(max(y, 190), 1)])
-    elements.append(stroke(points, colour="#dc2626", width=5))
-    elements.extend(
-        [
-            shape("circle", 600, 800, 640, 840, colour="#16a34a", width=4),
-            text(655, 790, "vertex (0, 0)", colour="#16a34a", size=30),
-            text(880, 300, "curve rises on both sides", colour="#dc2626", size=30),
-            text(120, 890, "Try: draw y = x squared + 2 in blue", colour="#2563eb", size=30),
-        ]
+        x = step * 11
+        y = 640 - (step * step) * 0.32
+        points.append([round(x, 1), round(max(y, 10), 1)])
+    elements.append(
+        element(
+            "freedraw", -440, -300, 880, 640,
+            points=points, stroke="#dc2626", strokeWidth=4,
+        )
     )
+    vertex_index = len(elements)
+    elements.append(
+        element("ellipse", -22, 318, 44, 44, stroke="#16a34a", fill="#dcfce7")
+    )
+    label_index = len(elements)
+    elements.append(text(60, 300, "vertex (0, 0)", size=30, colour="#16a34a"))
+    # Arrow from the label to the vertex circle, bound at both ends.
+    elements.append(
+        bound_arrow(
+            (60, 318), (22, 340),
+            label_index, vertex_index,
+            (-0.5, 0), (0.5, 0),
+            colour="#16a34a",
+        )
+    )
+    elements.append(text(180, -160, "curve rises on both sides", size=30, colour="#dc2626"))
+    elements.append(text(-420, 400, "Try: draw y = x squared + 2 in blue", size=30, colour="#2563eb"))
     return elements
 
 
 def planning_sketch_elements():
-    """A small planning sketch: boxes, arrows, notes."""
-    elements = [
-        text(110, 70, "Weekend workshop plan", size=40),
-        shape("rectangle", 140, 200, 520, 360, colour="#2563eb", width=4),
-        text(175, 235, "1. Welcome", size=34),
-        text(175, 285, "Introductions and goals", size=26),
-        shape("line", 520, 280, 640, 280, colour="#1f2937"),
-        shape("line", 640, 280, 610, 262, colour="#1f2937"),
-        shape("line", 640, 280, 610, 298, colour="#1f2937"),
-        shape("rectangle", 640, 200, 1020, 360, colour="#16a34a", width=4),
-        text(675, 235, "2. Practice", size=34),
-        text(675, 285, "Pairs solve problems", size=26),
-        shape("line", 830, 360, 830, 470, colour="#1f2937"),
-        shape("line", 830, 470, 812, 440, colour="#1f2937"),
-        shape("line", 830, 470, 848, 440, colour="#1f2937"),
-        shape("rectangle", 640, 470, 1020, 630, colour="#f59e0b", width=4),
-        text(675, 505, "3. Review", size=34),
-        text(675, 555, "Share answers, fix mistakes", size=26),
-        shape("circle", 1150, 230, 1450, 480, colour="#9333ea", width=4),
-        text(1210, 320, "Bring:", colour="#9333ea", size=30),
-        text(1210, 365, "notebooks", colour="#9333ea", size=28),
-        text(1210, 405, "markers", colour="#9333ea", size=28),
-    ]
-    # A hand-drawn style underline (gentle sine wave).
+    """A planning sketch: three boxes joined by bound arrows, notes."""
+    elements = [text(-560, -380, "Weekend workshop plan", size=44)]
+    # Hand-drawn style underline.
     points = []
     for step in range(0, 61):
-        x = 110 + step * 9
-        y = 140 + math.sin(step / 4) * 4
-        points.append([round(x, 1), round(y, 1)])
-    elements.append(stroke(points, colour="#dc2626", width=4))
+        points.append([round(step * 9, 1), round(math.sin(step / 4) * 4, 1)])
+    elements.append(
+        element("freedraw", -560, -315, 540, 10, points=points, stroke="#dc2626", strokeWidth=4)
+    )
+    box1 = len(elements)
+    elements.append(element("rectangle", -560, -240, 380, 160, stroke="#2563eb", fill="#dbeafe"))
+    elements.append(text(-525, -205, "1. Welcome", size=34))
+    elements.append(text(-525, -150, "Introductions and goals", size=26))
+    box2 = len(elements)
+    elements.append(element("rectangle", -60, -240, 380, 160, stroke="#16a34a", fill="#dcfce7"))
+    elements.append(text(-25, -205, "2. Practice", size=34))
+    elements.append(text(-25, -150, "Pairs solve problems", size=26))
+    box3 = len(elements)
+    elements.append(element("rectangle", -60, 40, 380, 160, stroke="#d97706", fill="#fef3c7"))
+    elements.append(text(-25, 75, "3. Review", size=34))
+    elements.append(text(-25, 130, "Share answers, fix mistakes", size=26))
+    # Bound arrows: box1 -> box2 (right edge to left edge),
+    # box2 -> box3 (bottom edge to top edge).
+    elements.append(
+        bound_arrow((-180, -160), (-60, -160), box1, box2, (0.5, 0), (-0.5, 0))
+    )
+    elements.append(
+        bound_arrow((130, -80), (130, 40), box2, box3, (0, 0.5), (0, -0.5))
+    )
+    elements.append(element("ellipse", 450, -260, 300, 250, stroke="#9333ea", fill="#f3e8ff"))
+    elements.append(text(520, -190, "Bring:", size=30, colour="#9333ea"))
+    elements.append(text(520, -140, "notebooks", size=28, colour="#9333ea"))
+    elements.append(text(520, -95, "markers", size=28, colour="#9333ea"))
+    elements.append(
+        element("diamond", -520, 60, 220, 160, stroke="#0891b2", fill="#cffafe")
+    )
+    elements.append(text(-475, 120, "Questions?", size=28, colour="#0891b2"))
     return elements
 
 
@@ -161,10 +195,33 @@ class Command(BaseCommand):
                     board=board, user=user, defaults={"role": role}
                 )
             if not board.elements.exists():
-                for kind, data in elements:
-                    BoardElement.objects.create(
-                        board=board, author=owner, kind=kind, data=data
+                created = []
+                for z, data in enumerate(elements, start=1):
+                    created.append(
+                        BoardElement.objects.create(
+                            board=board,
+                            author=owner,
+                            kind=data["type"],
+                            data=data,
+                            z=z,
+                        )
                     )
+                # Resolve seed-time elementIndex bindings to real ids.
+                for data, row in zip(elements, created):
+                    changed = False
+                    for key in ("startBinding", "endBinding"):
+                        binding = data.get(key)
+                        if binding and "elementIndex" in binding:
+                            binding = {
+                                "elementId": created[binding["elementIndex"]].pk,
+                                "fx": binding["fx"],
+                                "fy": binding["fy"],
+                            }
+                            data[key] = binding
+                            changed = True
+                    if changed:
+                        row.data = data
+                        row.save(update_fields=["data"])
                 self.stdout.write(
                     f"Seeded board '{title}' with {len(elements)} elements "
                     f"(join code {board.join_code})."

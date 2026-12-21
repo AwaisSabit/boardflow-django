@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 
 ALLOWED_IMPORTS = {
     "matplotlib",
@@ -180,6 +181,7 @@ def run_code(code, width_px=720, height_px=480):
             "MPLCONFIGDIR": tmp,
             "PYTHONNOUSERSITE": "1",
         }
+        started = time.monotonic()
         try:
             completed = subprocess.run(
                 [sys.executable, "-I", "-c", _RUNNER],
@@ -201,6 +203,14 @@ def run_code(code, width_px=720, height_px=480):
             }
 
     if completed.returncode != 0 or not completed.stdout.strip():
+        # The CPU resource limit may kill the child just before the
+        # subprocess timeout fires; report that as a timeout too.
+        if time.monotonic() - started >= TIMEOUT_SECONDS - 0.5:
+            return {
+                "image": None,
+                "stdout": "",
+                "error": f"Code took too long and was stopped after {TIMEOUT_SECONDS} seconds.",
+            }
         detail = (completed.stderr or "").strip().splitlines()
         message = detail[-1] if detail else "The code runner stopped unexpectedly."
         return {"image": None, "stdout": "", "error": message[:500]}

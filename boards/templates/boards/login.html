@@ -1,0 +1,14 @@
+{% extends "boards/base.html" %}
+{% block title %}Log in - BoardFlow{% endblock %}
+{% block content %}
+<section class="card auth-card">
+  <h1>Log in</h1>
+  <p class="muted">Draw together on shared boards, in real time.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="btn btn-primary btn-block">Log in</button>
+  </form>
+  <p class="muted">New here? <a href="{% url 'register' %}">Create an account</a>.</p>
+</section>
+{% endblock %}

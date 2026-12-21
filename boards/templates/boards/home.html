@@ -1,0 +1,43 @@
+{% extends "boards/base.html" %}
+{% block title %}My boards - BoardFlow{% endblock %}
+{% block content %}
+<h1>My boards</h1>
+
+<div class="grid-two">
+  <section class="card">
+    <h2>Create a board</h2>
+    <form method="post" action="{% url 'create_board' %}">
+      {% csrf_token %}
+      {{ create_form.as_p }}
+      <button type="submit" class="btn btn-primary">Create board</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Join a board</h2>
+    <p class="muted">Ask the board owner for the join code, or open their board link.</p>
+    <form method="post" action="{% url 'join_board' %}">
+      {% csrf_token %}
+      {{ join_form.as_p }}
+      <button type="submit" class="btn btn-primary">Join board</button>
+    </form>
+  </section>
+</div>
+
+{% if memberships %}
+  <section class="board-list">
+    {% for membership in memberships %}
+      <a class="board-card" href="{% url 'board_detail' membership.board.pk %}">
+        <span class="board-title">{{ membership.board.title }}</span>
+        <span class="board-meta">
+          {{ membership.get_role_display }} &middot;
+          {{ membership.member_count }} member{{ membership.member_count|pluralize }} &middot;
+          code {{ membership.board.join_code }}
+        </span>
+      </a>
+    {% endfor %}
+  </section>
+{% else %}
+  <p class="muted empty-note">No boards yet. Create your first board above, or join one with a code.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,154 @@
+{% extends "boards/base.html" %}
+{% load static %}
+{% block title %}{{ board.title }} - BoardFlow{% endblock %}
+{% block main_class %}page page-wide{% endblock %}
+{% block content %}
+<div class="board-head">
+  <div>
+    <h1>{{ board.title }}</h1>
+    <p class="muted">
+      You are a {{ membership.get_role_display|lower }}.
+      Join code: <strong class="join-code">{{ board.join_code }}</strong>
+      <button type="button" class="btn btn-small" id="copy-link">Copy board link</button>
+    </p>
+  </div>
+  <div class="presence-box">
+    <span class="muted">On this board now:</span>
+    <ul id="presence-list" class="presence-list"></ul>
+    <span id="connection-status" class="status status-connecting">Connecting...</span>
+  </div>
+</div>
+
+{% if not can_draw %}
+  <p class="message message-info">You are a viewer on this board: you can watch everyone draw, but drawing tools are disabled.</p>
+{% endif %}
+
+<div class="toolbar" id="toolbar">
+  <div class="tool-group" role="group" aria-label="Tools">
+    <button type="button" class="tool is-active" data-tool="pen" {% if not can_draw %}disabled{% endif %}>Pen</button>
+    <button type="button" class="tool" data-tool="eraser" {% if not can_draw %}disabled{% endif %}>Eraser</button>
+    <button type="button" class="tool" data-tool="line" {% if not can_draw %}disabled{% endif %}>Line</button>
+    <button type="button" class="tool" data-tool="rectangle" {% if not can_draw %}disabled{% endif %}>Rectangle</button>
+    <button type="button" class="tool" data-tool="circle" {% if not can_draw %}disabled{% endif %}>Circle</button>
+    <button type="button" class="tool" data-tool="text" {% if not can_draw %}disabled{% endif %}>Text</button>
+  </div>
+  <div class="tool-group" role="group" aria-label="Colours">
+    <button type="button" class="swatch is-active" data-colour="#1f2937" style="background:#1f2937" title="Black" {% if not can_draw %}disabled{% endif %}></button>
+    <button type="button" class="swatch" data-colour="#dc2626" style="background:#dc2626" title="Red" {% if not can_draw %}disabled{% endif %}></button>
+    <button type="button" class="swatch" data-colour="#2563eb" style="background:#2563eb" title="Blue" {% if not can_draw %}disabled{% endif %}></button>
+    <button type="button" class="swatch" data-colour="#16a34a" style="background:#16a34a" title="Green" {% if not can_draw %}disabled{% endif %}></button>
+    <button type="button" class="swatch" data-colour="#f59e0b" style="background:#f59e0b" title="Orange" {% if not can_draw %}disabled{% endif %}></button>
+    <button type="button" class="swatch" data-colour="#9333ea" style="background:#9333ea" title="Purple" {% if not can_draw %}disabled{% endif %}></button>
+    <input type="color" id="colour-picker" value="#1f2937" title="Custom colour" {% if not can_draw %}disabled{% endif %}>
+  </div>
+  <div class="tool-group">
+    <label for="brush-width">Brush</label>
+    <input type="range" id="brush-width" min="1" max="40" value="4" {% if not can_draw %}disabled{% endif %}>
+    <span id="brush-width-value">4</span>
+  </div>
+  <div class="tool-group">
+    <button type="button" class="btn btn-small" id="undo-btn" {% if not can_draw %}disabled{% endif %}>Undo mine</button>
+    <button type="button" class="btn btn-small" id="redo-btn" {% if not can_draw %}disabled{% endif %}>Redo mine</button>
+    {% if is_owner %}
+      <button type="button" class="btn btn-small btn-danger" id="clear-btn">Clear board</button>
+    {% endif %}
+  </div>
+  <div class="tool-group">
+    <button type="button" class="btn btn-small" id="export-png">Download PNG</button>
+    <button type="button" class="btn btn-small" id="export-svg">Download SVG</button>
+  </div>
+</div>
+
+<div class="canvas-wrap" id="canvas-wrap">
+  <canvas id="board-canvas" width="{{ board_width }}" height="{{ board_height }}"></canvas>
+  <div id="cursor-layer" aria-hidden="true"></div>
+</div>
+<p class="muted hint">
+  {% if can_draw %}Draw with mouse, pen or finger. Strokes appear for everyone as you draw.{% endif %}
+  Text tool: pick Text, then click where the label should go.
+</p>
+
+<div class="grid-two">
+  <section class="card">
+    <h2>Members</h2>
+    <ul class="member-list">
+      {% for member in members %}
+        <li>
+          <span>{{ member.user.username }}{% if member.user_id == user.id %} (you){% endif %}</span>
+          <span class="role-badge role-{{ member.role }}">{{ member.get_role_display }}</span>
+          {% if is_owner and member.user_id != board.owner_id %}
+            <form method="post" action="{% url 'change_role' board.pk member.pk %}" class="inline-form">
+              {% csrf_token %}
+              {% if member.role == 'editor' %}
+                <input type="hidden" name="role" value="viewer">
+                <button type="submit" class="btn btn-small">Make viewer</button>
+              {% else %}
+                <input type="hidden" name="role" value="editor">
+                <button type="submit" class="btn btn-small">Make editor</button>
+              {% endif %}
+            </form>
+            <form method="post" action="{% url 'remove_member' board.pk member.pk %}" class="inline-form"
+                  onsubmit="return confirm('Remove {{ member.user.username }} from this board?');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-small btn-danger">Remove</button>
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+
+    {% if is_owner %}
+      <h3>Invite by username</h3>
+      <form method="post" action="{% url 'invite_member' board.pk %}">
+        {% csrf_token %}
+        {{ invite_form.as_p }}
+        <button type="submit" class="btn btn-primary">Invite</button>
+      </form>
+      <p class="muted">Or share the join code <strong>{{ board.join_code }}</strong> - anyone with it joins as an editor.</p>
+    {% endif %}
+
+    {% if not is_owner %}
+      <form method="post" action="{% url 'leave_board' board.pk %}"
+            onsubmit="return confirm('Leave this board?');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Leave board</button>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if is_owner %}
+    <section class="card">
+      <h2>Board settings</h2>
+      <form method="post" action="{% url 'rename_board' board.pk %}">
+        {% csrf_token %}
+        <p>
+          <label for="id_title">Title</label>
+          <input type="text" name="title" id="id_title" value="{{ board.title }}" maxlength="120" required>
+        </p>
+        <button type="submit" class="btn btn-primary">Rename</button>
+      </form>
+      <hr>
+      <form method="post" action="{% url 'delete_board' board.pk %}"
+            onsubmit="return confirm('Delete this board and its drawing for everyone?');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Delete board</button>
+      </form>
+    </section>
+  {% endif %}
+</div>
+
+<script id="board-config" type="application/json">
+{
+  "boardId": {{ board.pk }},
+  "username": "{{ user.username|escapejs }}",
+  "canDraw": {{ can_draw|yesno:"true,false" }},
+  "isOwner": {{ is_owner|yesno:"true,false" }},
+  "width": {{ board_width }},
+  "height": {{ board_height }},
+  "elements": {{ elements_json|safe }}
+}
+</script>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'boards/board.js' %}"></script>
+{% endblock %}

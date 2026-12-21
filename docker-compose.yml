@@ -1,0 +1,22 @@
+# Optional bigger deployment: Daphne + Redis channel layer.
+# For local use you do not need Docker at all - see README.
+#
+#   docker compose up --build
+#   docker compose run --rm web python manage.py migrate
+#   docker compose run --rm web python manage.py seed_demo
+#
+# Note: presence and presenter state live in the web process, so
+# run a single web container for now (see README limitations).
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      BOARDFLOW_DEBUG: "0"
+      BOARDFLOW_REDIS_URL: "redis://redis:6379/0"
+      BOARDFLOW_SECRET_KEY: "change-this-in-production"
+    depends_on:
+      - redis
+  redis:
+    image: redis:7-alpine
